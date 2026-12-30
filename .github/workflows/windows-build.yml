@@ -1,0 +1,92 @@
+name: Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 55
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Keep the upstream Swift sources unchanged
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+          architecture: x64
+
+      - name: Install pinned Swift and NSIS toolchains
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Install-BuildTool([string]$Name, [string[]]$Urls, [string]$Hash, [string[]]$Flags) {
+            $file = Join-Path $env:RUNNER_TEMP "$Name.exe"
+            foreach ($url in $Urls) {
+              curl.exe --fail --location --retry 2 --silent --show-error --proto '=https' --proto-redir '=https' --output $file $url
+              if ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $Hash) {
+                $process = Start-Process -FilePath $file -ArgumentList $Flags -Wait -PassThru -WindowStyle Hidden
+                if ($process.ExitCode -notin 0, 3010) { throw "$Name install failed ($($process.ExitCode))" }
+                return
+              }
+            }
+            throw "Could not fetch a verified copy of $Name"
+          }
+          Install-BuildTool 'swift' @(
+            'https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe'
+          ) 'EAD2FD8269437D2FBB993F076F05D04824A93B685F0D290D0CEDF4C35A51A525' @('/install','/quiet','/norestart')
+          Install-BuildTool 'nsis' @(
+            'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.12/nsis-3.12-setup.exe',
+            'https://sourceforge.net/projects/nsis/files/NSIS%203/3.12/nsis-3.12-setup.exe/download'
+          ) '3BC2B06253A7E4957111BE152AC6A536E0C7478A706E19DA814038DB5D706495' @('/S')
+          $swiftRoot = Join-Path $env:LOCALAPPDATA 'Programs\Swift'
+          if (!(Test-Path -LiteralPath "$swiftRoot\Toolchains\6.4.4+NoAsserts\usr\bin\swift-frontend.exe")) {
+            throw "Swift toolchain not found in $swiftRoot"
+          }
+          "DOGSC_SWIFT_ROOT=$swiftRoot" >> $env:GITHUB_ENV
+          "$swiftRoot\bin" >> $env:GITHUB_PATH
+
+      - name: Install Python dependencies
+        working-directory: windows
+        run: python -m pip install --disable-pip-version-check --no-cache-dir -r requirements.txt
+
+      - name: Build capture, optics and RecorderCore
+        working-directory: windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $finder = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $finder -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          .\capture\build.ps1
+          python tools\native_optics.py
+          if ($LASTEXITCODE -ne 0) { throw 'Optics build failed' }
+          python tools\native_core.py
+          if ($LASTEXITCODE -ne 0) { throw 'RecorderCore build failed' }
+
+      - name: Package and verify the unsigned Windows installer
+        working-directory: windows
+        run: .\Build.ps1 -Installer -UseBuiltCapture -Output release
+
+      - name: Report the build without publishing a release
+        working-directory: windows
+        run: |
+          $setup = Get-Item -Path 'release\DogSC-Setup-*-x64.exe' -ErrorAction Stop
+          $hash = Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256
+          "### $($setup.Name) (unsigned)" >> $env:GITHUB_STEP_SUMMARY
+          "Source commit $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+          "SHA-256 $($hash.Hash)" >> $env:GITHUB_STEP_SUMMARY
