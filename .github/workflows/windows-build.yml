@@ -45,14 +45,13 @@ jobs:
             }
             throw "Could not fetch a verified copy of $Name"
           }
-          Install-BuildTool 'swift' @(
-            'https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe'
-          ) 'EAD2FD8269437D2FBB993F076F05D04824A93B685F0D290D0CEDF4C35A51A525' @('/install','/quiet','/norestart')
+          $swiftRoot = Join-Path $env:RUNNER_TEMP 'DogSC-Swift'
+          python windows\tools\ci_swift.py $swiftRoot
+          if ($LASTEXITCODE -ne 0) { throw 'Swift SDK preparation failed' }
           Install-BuildTool 'nsis' @(
             'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.12/nsis-3.12-setup.exe',
             'https://sourceforge.net/projects/nsis/files/NSIS%203/3.12/nsis-3.12-setup.exe/download'
           ) '3BC2B06253A7E4957111BE152AC6A536E0C7478A706E19DA814038DB5D706495' @('/S')
-          $swiftRoot = Join-Path $env:LOCALAPPDATA 'Programs\Swift'
           if (!(Test-Path -LiteralPath "$swiftRoot\Toolchains\6.4.4+NoAsserts\usr\bin\swift-frontend.exe")) {
             throw "Swift toolchain not found in $swiftRoot"
           }
