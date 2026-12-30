@@ -1,0 +1,114 @@
+// Adapter for the stock static and dynamic backgrounds. Only symbolic
+// platform operations are defined here. All artistic parameters, ordering
+// and time evolution are imported from SharedFrameBackgroundRenderer.swift.
+import Foundation
+import RecorderCore
+
+private extension CIColor {
+    init(cgColor:CIColor) { self=cgColor }
+    init(white:CGFloat,alpha:CGFloat) { self.init(red:white,green:white,blue:white,alpha:alpha) }
+    var alphaComponent:CGFloat { alpha }
+    var cgColor:CIColor { self }
+    func withAlphaComponent(_ a:CGFloat) -> CIColor { CIColor(red:red,green:green,blue:blue,alpha:a) }
+}
+private struct VectorParameter {
+    let x,y:CGFloat
+    init(x:CGFloat,y:CGFloat) {self.x=x;self.y=y}
+    init(cgPoint p:CGPoint) {self.x=p.x;self.y=p.y}
+}
+private struct GradientParameter {
+    let outputImage:CIImage?
+    init?(name:String,parameters p:[String:Any]) {
+        guard let a=p["inputColor0"] as? CIColor,let b=p["inputColor1"] as? CIColor else {return nil}
+        let type:CIImage.Operation
+        let coords:[CGFloat]
+        func scalar(_ key:String) -> CGFloat {
+            if let value=p[key] as? CGFloat{return value}
+            return CGFloat(p[key] as? Double ?? 0)
+        }
+        if name=="CILinearGradient" {
+            guard let s=p["inputPoint0"] as? VectorParameter,let t=p["inputPoint1"] as? VectorParameter else{return nil}
+            type = .linear
+            coords=[s.x,s.y,t.x,t.y]
+        } else {
+            guard let center=p["inputCenter"] as? VectorParameter else{return nil}
+            if name=="CIGaussianGradient" {
+                type = .cloud
+                coords=[center.x,center.y,scalar("inputRadius"),0]
+            } else if name=="CIRadialGradient" {
+                type = .radial
+                coords=[center.x,center.y,scalar("inputRadius0"),scalar("inputRadius1")]
+            } else {return nil}
+        }
+        outputImage=CIImage(op:type,inputs:[],extent:.zero,parameters:coords+a.values+b.values)
+    }
+}
+private struct TileCache:Sendable {
+    func image(for key:NSString,create:() -> CIImage?) -> CIImage? { create() }
+}
+private final class TileGraphics {
+    var scale:CGFloat=1
+    var color:CIColor = .clear
+    var width:CGFloat=0
+    var mode:CGFloat=0
+    var points=[CGPoint]()
+    var rectangle=CGRect.zero
+    func scaleBy(x:CGFloat,y:CGFloat){scale=x}
+    func clear(_ box:CGRect){mode=0;points.removeAll()}
+    func setStrokeColor(_ c:CIColor){color=c}
+    func setFillColor(_ c:CIColor){color=c}
+    func setLineWidth(_ w:CGFloat){width=w}
+    func stroke(_ r:CGRect){rectangle=r;mode=1}
+    func fillEllipse(in r:CGRect){rectangle=r;mode=2}
+    func move(to p:CGPoint){points.append(p)}
+    func addLine(to p:CGPoint){points.append(p)}
+    func strokePath(){mode=3}
+    func image(side:Int) -> CIImage? {
+        guard mode>0,scale>0,side>0 else{return nil}
+        let step=CGFloat(side)/scale
+        let rect=CGRect(x:0,y:0,width:step,height:step)
+        if mode==3 {
+            guard points.count==4,points[0]==CGPoint.zero,points[1]==CGPoint(x:step,y:step),
+                 points[2]==CGPoint(x:0,y:step),points[3]==CGPoint(x:step,y:0) else{return nil}
+            rectangle=rect
+        }
+        let bounds=[rectangle.minX,rectangle.minY,rectangle.width,rectangle.height]
+        let args:[CGFloat]=[step,scale,0,0,mode,width]
+        return CIImage(op:.tile,inputs:[],extent:rect,parameters:args+color.values+bounds)
+    }
+}
+private enum WindowsBackgroundRenderer {
+    private typealias NSColor=CIColor
+    private typealias CIFilter=GradientParameter
+    private typealias CIVector=VectorParameter
+    private static let kCIInputTransformKey="inputTransform"
+    private static let backgroundPatternTileCache=TileCache()
+@PATTERN@
+        let context=TileGraphics()
+@TILE@
+        return context.image(side:pixelTileSize)
+    }
+
+@FLOW@
+
+    static func make(_ idx:Int,canvas:CGRect,scale:Double,opacity:Double,time:Double) -> CIImage? {
+        let patterns=BackgroundPatternPreset.allCases
+        let moving=DynamicBackgroundPreset.allCases
+        if patterns.indices.contains(idx) {
+            return patternImage(preset:patterns[idx],canvasRect:canvas,scale:scale,opacity:opacity)
+        }
+        let slot=idx-patterns.count
+        guard moving.indices.contains(slot) else {return nil}
+        return dynamicFlowImage(preset:moving[slot],canvasRect:canvas,scale:scale,opacity:opacity,time:time)
+    }
+}
+@_cdecl("dogsc_background")
+public func dogscBackground(_ index:Int32,_ w:Double,_ h:Double,_ scale:Double,
+    _ opacity:Double,_ time:Double,_ out:UnsafeMutablePointer<Double>?,_ capacity:Int) -> Int {
+    guard let out,capacity>=24,w>=1,w<=16384,h>=1,h<=16384,scale>=0.1,scale<=6,
+        time.isFinite,opacity.isFinite else{return 0}
+    let rect=CGRect(x:0,y:0,width:w,height:h)
+    guard let image=WindowsBackgroundRenderer.make(Int(index),canvas:rect,scale:scale,opacity:opacity,time:time)
+        else{return 0}
+    return image.write(to:out,capacity:capacity,stride:24)
+}

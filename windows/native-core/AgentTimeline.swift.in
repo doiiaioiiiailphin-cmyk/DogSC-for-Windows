@@ -1,0 +1,696 @@
+// Adapts the small QuartzCore and Foundation API surface consumed by
+// AgentTimelineInk. The source of the animations is the upstream Swift file.
+// All time, view and color inputs are supplied on the UI thread.
+import Foundation
+import RecorderCore
+
+private typealias CFTimeInterval = Double
+
+private struct NativeClock: Sendable {
+    let seconds: Double
+    let dark: Bool
+    let labels: [String:String]
+    let sizes: [String:[Double]]
+    static let current=TaskLocal(wrappedValue:Self(seconds:0,dark:false,labels:[:],sizes:[:]))
+    static var value:Self { current.get() }
+}
+
+private func CACurrentMediaTime()->Double { NativeClock.value.seconds }
+private func appLocalized(_ key:String)->String { NativeClock.value.labels[key] ?? key }
+
+private struct LayerColor: Equatable, Sendable {
+    let rgb:Int
+    var alpha:Double=1
+    var darkRGB:Int?=nil
+    enum Space { case sRGB }
+    static let white = Self(rgb:0xffffff)
+    static let black = Self(rgb:0)
+    func usingColorSpace(_ space:Space)->Self? { self }
+    func withAlphaComponent(_ alpha:Double)->Self { .init(rgb:rgb,alpha:alpha,darkRGB:darkRGB) }
+    var cgColor:Self { self }
+    var components:[Double] {
+        let rgb=NativeClock.value.dark ? (darkRGB ?? self.rgb) : self.rgb
+        return [Double(rgb>>16),Double((rgb>>8)&255),Double(rgb&255),alpha] }
+}
+
+private struct LayerText: Equatable {
+    enum Key:Hashable {case font,foregroundColor}
+    let string:String
+    let color:LayerColor
+    init(string:String,attributes:[Key:Any]){
+        self.string=string
+        self.color=attributes[.foregroundColor] as? LayerColor ?? .black
+    }
+    func size()->CGSize {
+        let sizes=NativeClock.value.sizes
+        if let value=sizes[string],value.count==2 {
+            return CGSize(width:value[0],height:value[1])
+        }
+        // Counts and clock suffixes use the measured monospaced digits.
+        // The CoreText advance for this font differs from SF Mono.
+        if let metrics=sizes["@numeric"],metrics.count==5 {
+            var label=string
+            var width=0.0
+            if label.hasPrefix("‹ ") {label.removeFirst(2);width+=metrics[1]}
+            if label.hasSuffix(" ›") {label.removeLast(2);width+=metrics[1]}
+            if let gap=label.range(of:"  ",options:.backwards) {
+                let suffix=label[gap.upperBound...]
+                let digits=suffix.filter{$0.isNumber}.count
+                if suffix.contains("/") {
+                    width+=metrics[2]+Double(digits)*metrics[0]
+                } else {
+                    width+=metrics[3]+Double(digits)*metrics[0]
+                    if suffix.filter({$0==":"}).count==2 {width+=metrics[4]}
+                }
+                label=String(label[..<gap.lowerBound])
+            }
+            let key=label.filter{ !$0.isNumber }
+            width+=Double(label.count-key.count)*metrics[0]
+            if let dims=sizes["@"+key],dims.count==2 {
+                return CGSize(width:dims[0]+width,height:dims[1])
+            }
+        }
+        return CGSize(width:0,height:0)
+    }
+}
+
+private struct LayerFont {
+    enum Weight {case semibold}
+    static func monospacedDigitSystemFont(ofSize:CGFloat,weight:Weight)->CGFloat { ofSize }
+}
+
+private struct LayerTransform {
+    let a,b,c,d:CGFloat
+    init(rotationAngle angle:CGFloat) {
+        a=cos(angle);b=sin(angle);c = -b;d=a
+    }
+    init(scaleX x:CGFloat,y:CGFloat){a=x;b=0;c=0;d=y}
+    init(_ a:CGFloat,_ b:CGFloat,_ c:CGFloat,_ d:CGFloat){
+        self.a=a;self.b=b;self.c=c;self.d=d
+    }
+    func scaledBy(x:CGFloat,y:CGFloat)->Self { Self(a*x,b*x,c*y,d*y) }
+    var values:[CGFloat] { [a,b,c,d] }
+}
+
+private final class LayerPath {
+    var commands=[[CGFloat]]()
+    init(){}
+    init(roundedRect rect:CGRect,cornerWidth:CGFloat,cornerHeight:CGFloat,transform:LayerTransform?){
+        addRoundedRect(in:rect,cornerWidth:cornerWidth,cornerHeight:cornerHeight)
+    }
+    func addRoundedRect(in r:CGRect,cornerWidth w:CGFloat,cornerHeight h:CGFloat) {
+        commands.append([3,r.minX,r.minY,r.width,r.height,w,h])
+    }
+    func move(to p:CGPoint){commands.append([0,p.x,p.y])}
+    func addLine(to p:CGPoint){commands.append([1,p.x,p.y])}
+    func addQuadCurve(to p:CGPoint,control c:CGPoint){commands.append([2,c.x,c.y,p.x,p.y])}
+    func closeSubpath(){commands.append([4])}
+    func copy(using tr:inout LayerTransform)->LayerPath? {
+        let result=LayerPath()
+        for var row in commands {
+            guard row[0] != 3 else{return nil}
+            for i in stride(from:1,to:row.count,by:2) {
+                let x=row[i], y=row[i+1]
+                row[i]=tr.a*x+tr.c*y
+                row[i+1]=tr.b*x+tr.d*y
+            }
+            result.commands.append(row)
+        }
+        return result
+    }
+}
+
+private struct LayerPoint { let point:CGPoint }
+private struct CAMediaTimingFunction {
+    enum Name { case linear }
+    let fn:ZoomBezierCurve
+    init(name:Name){fn = .linear}
+    init(controlPoints x1:Float,_ y1:Float,_ x2:Float,_ y2:Float){
+        fn=ZoomBezierCurve(x1:Double(x1),y1:Double(y1),x2:Double(x2),y2:Double(y2))
+    }
+}
+
+private enum CATransaction {
+    static func begin(){}
+    static func setDisableActions(_ flag:Bool){}
+    static func commit(){}
+}
+
+private class CAAnimation {
+    enum Fill {case backwards}
+    var duration=0.0
+    var beginTime=0.0
+    var timingFunction=CAMediaTimingFunction(name:.linear)
+    var fillMode:Fill?
+    init(keyPath:String){}
+}
+
+private final class CABasicAnimation:CAAnimation {
+    var fromValue:Any?
+    var toValue:Any?
+}
+
+private final class CAKeyframeAnimation:CAAnimation {
+    var values=[Any]()
+    var keyTimes=[NSNumber]()
+    var timingFunctions=[CAMediaTimingFunction]()
+}
+
+private struct AnimationSample {
+    let frames:[[Double]]
+    let times:[Double]
+    let timings:[CAMediaTimingFunction]
+    let start, duration: Double
+    init?(_ a:CAAnimation){
+        start=a.beginTime==0 ? CACurrentMediaTime():a.beginTime
+        duration=a.duration
+        func values(_ v:Any)->[Double] {
+            if let p=v as? LayerPoint { return [p.point.x,p.point.y] }
+            if let n=v as? CGFloat { return [Double(n)] }
+            if let n=v as? NSNumber { return [n.doubleValue] }
+            if let list=v as? [Double] { return list }
+            if let list=v as? [CGFloat] { return list.map {Double($0)} }
+            return []
+        }
+        if let b=a as? CABasicAnimation,let x=b.fromValue,let y=b.toValue {
+            frames=[values(x),values(y)]
+            times=[0,1]
+            timings=[b.timingFunction]
+        } else if let k=a as? CAKeyframeAnimation {
+            frames=k.values.map(values)
+            times=k.keyTimes.map(\.doubleValue)
+            timings=k.timingFunctions
+        } else {return nil}
+        guard frames.count>1,frames.count==times.count,timings.count==times.count-1,
+              duration>0,let first=frames.first,!first.isEmpty,
+              frames.allSatisfy({$0.count==first.count}) else{return nil}
+    }
+    func sample(_ now:Double)->[Double]? {
+        let progress=(now-start)/duration
+        if progress>=1 {return nil}
+        if progress<=0 {return frames[0]}
+        let index=(1..<times.count).first {times[$0]>=progress} ?? times.count-1
+        let fraction=(progress-times[index-1])/max(1e-12,times[index]-times[index-1])
+        let t=timings[index-1].fn.value(at:fraction)
+        return zip(frames[index-1],frames[index]).map{$0 + t*($1-$0)}
+    }
+}
+
+private struct LayerPacket: Encodable {
+    var origin:[Double]
+    var size:[Double]
+    var opacity:Double
+    var transform:[Double]?
+    var fill,stroke,border,background:[Double]?
+    var path:[[Double]]?
+    var lineWidth,cornerRadius,borderWidth:Double?
+    var dash:[Double]?
+    var shadow:[Double]?
+    var colors:[[Double]]?
+    var locations:[Double]?
+    var text:String?
+    var textSize:[Double]?
+    var color:[Double]?
+    var mask:[LayerPacket]?
+    var children:[LayerPacket]?
+}
+
+@MainActor
+private class CALayer {
+    enum Style {case round,continuous,center,end}
+    var layerList=[CALayer]()
+    var mask:CALayer?
+    var bounds=CGRect.zero
+    var position=CGPoint.zero
+    var anchorPoint=CGPoint(x:0.5,y:0.5)
+    var opacity:Float=1
+    var contentsScale:CGFloat=1
+    var transform=LayerTransform(scaleX:1,y:1)
+    var frame:CGRect {
+        get {CGRect(x:position.x-anchorPoint.x*bounds.width,y:position.y-anchorPoint.y*bounds.height,
+                    width:bounds.width,height:bounds.height)}
+        set {bounds=CGRect(origin:.zero,size:newValue.size)
+             position=CGPoint(x:newValue.minX+anchorPoint.x*newValue.width,y:newValue.minY+anchorPoint.y*newValue.height)}
+    }
+    var isHidden=false
+    var borderWidth:CGFloat=0
+    var cornerRadius:CGFloat=0
+    var backgroundColor,borderColor:LayerColor?
+    var cornerCurve:Style?
+    var shadowPath:LayerPath?
+    var shadowOpacity:Float=0
+    var shadowRadius:CGFloat=0
+    var shadowOffset=CGSize.zero
+    private var animations=[String:AnimationSample]()
+    func addSublayer(_ layer:CALayer) { layerList.append(layer) }
+    func convertTime(_ value:Double,from:CALayer?)->Double { value }
+    func setAffineTransform(_ matrix:LayerTransform) { transform=matrix }
+    func removeAllAnimations(){animations.removeAll(keepingCapacity:true)}
+    func add(_ a:CAAnimation,forKey key:String) {
+        animations[key]=AnimationSample(a)
+    }
+    private func value(_ key:String)->[Double]? {
+        animations[key]?.sample(CACurrentMediaTime())
+    }
+    private var shownPosition:CGPoint {
+        if let xy=value("position"),xy.count==2 {return .init(x:xy[0],y:xy[1])}
+        return position
+    }
+    private var shownOpacity:Float {value("opacity").map {Float($0[0])} ?? opacity}
+    struct Presentation {
+        var position:CGPoint
+        var opacity:Float
+    }
+    func presentation()->Presentation? {
+        .init(position:shownPosition,opacity:shownOpacity)
+    }
+    var animationEnd:Double {
+        var result=animations.values.map{$0.start+$0.duration}.max() ?? 0
+        for sub in layerList {result=max(result,sub.animationEnd)}
+        if let mask {result=max(result,mask.animationEnd)}
+        return result
+    }
+    func packet()->LayerPacket? {
+        if isHidden || shownOpacity<=0 {return nil}
+        let offset=value("transform.translation.x")?.first ?? 0
+        let scale=value("transform.scale")?.first ?? 1
+        let width=value("bounds.size.width")?.first ?? Double(bounds.width)
+        let pos=shownPosition
+        let xx=Double(pos.x)-Double(anchorPoint.x)*width+offset
+        let yy=Double(pos.y-anchorPoint.y*bounds.height)
+        var result=LayerPacket(origin:[xx,yy],size:[width,Double(bounds.height)],opacity:Double(shownOpacity))
+        if transform.a != 1 || transform.d != 1 || transform.b != 0 || transform.c != 0 || scale != 1 {
+            result.transform=transform.values.map{Double($0)*scale}
+        }
+        result.background=backgroundColor?.components
+        if cornerRadius>0 {result.cornerRadius=Double(cornerRadius)}
+        if borderWidth>0 {
+            result.border=borderColor?.components
+            result.borderWidth=Double(borderWidth)
+        }
+        if shadowOpacity>0 {
+            result.shadow=[Double(shadowOpacity),Double(shadowRadius),Double(shadowOffset.width),Double(shadowOffset.height)]
+        }
+        if let shape=self as? CAShapeLayer {
+            result.path=shape.path?.commands.map{$0.map{Double($0)}}
+            result.fill=shape.fillColor?.components
+            result.stroke=shape.strokeColor?.components
+            result.lineWidth=Double(shape.lineWidth)
+            result.dash=shape.lineDashPattern
+        }
+        if let gradient=self as? CAGradientLayer {
+            result.colors=gradient.colors.map(\.components)
+            result.locations=value("locations")
+        }
+        if let text=(self as? CATextLayer)?.string as? LayerText {
+            result.text=text.string
+            result.color=text.color.components
+            let box=text.size()
+            result.textSize=[Double(box.width),Double(box.height)]
+        }
+        if let mask,let packet=mask.packet(){result.mask=[packet]}
+        if !layerList.isEmpty {result.children=layerList.compactMap{$0.packet()}}
+        return result
+    }
+}
+
+@MainActor
+private final class CAShapeLayer:CALayer {
+    var path:LayerPath?
+    var lineCap,lineJoin:Style?
+    var fillColor:LayerColor? = .black
+    var strokeColor:LayerColor?
+    var lineWidth:CGFloat=1
+    var lineDashPattern:[Double]?
+}
+@MainActor
+private final class CATextLayer:CALayer {
+    var string:Any?
+    var alignmentMode,truncationMode:Style?
+    static func timelineReadout()->CATextLayer { CATextLayer() }
+}
+@MainActor
+private final class CAGradientLayer:CALayer {
+    var colors=[LayerColor]()
+    var startPoint=CGPoint.zero
+    var endPoint=CGPoint.zero
+}
+
+@ANIMATION@
+
+private enum HostAgent {
+    typealias NSColor=LayerColor
+    typealias NSValue=LayerPoint
+    typealias NSAttributedString=LayerText
+    typealias NSFont=LayerFont
+    typealias CGMutablePath=LayerPath
+    typealias CGPath=LayerPath
+    typealias CGAffineTransform=LayerTransform
+
+    enum SkyInk {
+        static func pair(_ l:Int,_ d:Int)->LayerColor { .init(rgb:l,darkRGB:d) }
+@PALETTE@
+    }
+
+    enum RoundedPointerOutline {
+@OUTLINE@
+    }
+
+    enum TimelineLane { case subtitles,other }
+    enum EditorSelection: Hashable, Sendable {
+        case primarySegment(String),audioClip(String),animation(String),videoClip(String),sticker(String)
+        case mosaic(String),zoom(String),screenMotion(String),cameraMotion(String),other(String)
+        init(_ input:[String]) {
+            let id=input.count>1 ? input[1] : ""
+            switch input.first {
+            case "primarySegment":self = .primarySegment(id)
+            case "audioClip":self = .audioClip(id)
+            case "animation":self = .animation(id)
+            case "videoClip":self = .videoClip(id)
+            case "sticker":self = .sticker(id)
+            case "mosaic":self = .mosaic(id)
+            case "zoom":self = .zoom(id)
+            case "screenMotion":self = .screenMotion(id)
+            case "cameraMotion":self = .cameraMotion(id)
+            default:self = .other(id)
+            }
+        }
+    }
+
+    struct EditorTimelineOverlayRow {
+        let members:Set<EditorSelection>
+        func includes(_ destination:EditorSelection)->Bool {members.contains(destination)}
+    }
+    struct ResolvedRecordingSegment:Equatable {
+        let outputStart,outputEnd:Double
+        var outputDuration:Double { outputEnd-outputStart }
+    }
+    enum TimelineRowMetrics {
+@INSET@
+    }
+    enum EditorTimelineViewportPresentation {
+@VIEWPORT@
+    }
+    enum AgentBridgeServer {
+@CLOCK@
+@STEP@
+        static func metadata(_ method:String, _ text:String)->(Double?,String?,String?) {
+            guard let rows=(try? JSONSerialization.jsonObject(with:Data(text.utf8))) as? [[String:Any]],
+                  rows.count==2 else{return (nil,nil,nil)}
+            for row in rows {
+                for key in ["start","end","duration","time"] {
+                    if let v=row[key] as? NSNumber,abs(v.doubleValue)>1e9 {return (nil,nil,nil)}
+                }
+            }
+            let params=rows[0]
+            let result:Any=rows[1]
+@REPORT@
+            return (stepTime(method,params,result),stepDetail(method,params,result),summary)
+        }
+    }
+@CLIPS@
+@WORK@
+@CONTEXT@
+@INK@
+@POINTER@
+}
+
+private typealias AgentTimelineWork=HostAgent.AgentTimelineWork
+@ACTION@
+
+private struct WireTrack:Decodable {
+    let kind:String
+    let top,height:CGFloat
+    let rows:[[[String]]]
+}
+
+private struct WireView:Decodable {
+    let revision:UInt64
+    let duration:Double
+    let width,height,documentWidth,offset,ruler,primaryTop,primaryHeight:CGFloat
+    let subtitleHeight:CGFloat?
+    let waveformOnly:Bool
+    let tracks:[WireTrack]
+    let segments:[[Double]]
+    let dark:Bool
+    let reduced:Bool
+    let scale:CGFloat
+    let overviewWidth:CGFloat?
+
+    func layout() -> HostAgent.AgentTimelineLayout? {
+        guard duration>0,documentWidth>0,width>0,height>0,primaryHeight>=10,scale>0,
+              (subtitleHeight ?? 1)>0,tracks.allSatisfy({$0.height>0}),
+              segments.allSatisfy({$0.count==2 && $0[0] <= $0[1]}) else {return nil}
+        var result=HostAgent.AgentTimelineLayout(revision:revision,duration:duration,
+                    documentWidth:documentWidth,ruler:ruler,primaryTop:primaryTop,
+                    primaryHeight:primaryHeight,subtitleHeight:subtitleHeight,waveformOnly:waveformOnly)
+        result.primarySegments=segments.map{.init(outputStart:$0[0],outputEnd:$0[1])}
+        result.tracks=tracks.map { track in
+            let type:HostAgent.AgentTimelineLayout.Track.Kind = switch track.kind {
+                case "zoom": .zoom
+                case "screenMotion": .screenMotion
+                case "cameraMotion": .cameraMotion
+                case "subtitles": .post(.subtitles)
+                default:.post(.other)
+            }
+            let rows=track.rows.map { array in
+                HostAgent.EditorTimelineOverlayRow(members:Set(array.map{HostAgent.EditorSelection($0)}))
+            }
+            return .init(kind:type,top:track.top,rowHeight:track.height,rows:rows)
+        }
+        return result
+    }
+}
+
+private struct WireWork:Decodable {
+    let turn,call:UUID
+    let method,phase:String
+    let duration:Double
+    let revision:UInt64
+    let spans:[[Double]]
+    let targets:[[String]]?
+    let processedCuts:Int?
+    let commit:[[Double]]?
+    let removed:[[Double]]?
+    func native(for view:WireView)->AgentTimelineWork? {
+        let state:AgentTimelineWork.Phase
+        switch phase {
+        case "started":state = .started
+        case "resolved":state = .resolved
+        case "succeeded":state = .succeeded
+        case "failed":state = .failed
+        case "cancelled":state = .cancelled
+        default:return nil
+        }
+        guard duration>0,duration<1e9,(processedCuts ?? 0)>=0,(spans+(commit ?? [])+(removed ?? [])).allSatisfy({
+            $0.count==2 && $0[0]>=0 && $0[0] <= $0[1] && $0[1]<1e9
+        }) else { return nil }
+        var result=AgentTimelineWork(turn:turn,call:call,method:method,duration:duration,
+                         phase:state,spans:spans.map{.init(start:$0[0],end:$0[1])},
+                         revision:revision,targets:(targets ?? []).map{HostAgent.EditorSelection($0)},
+                         processedCuts:processedCuts)
+        if let commit {
+            result.commit = .init(revision:view.revision,duration:view.duration,
+                                  spans:commit.map{.init(start:$0[0],end:$0[1])})
+        }
+        return result
+    }
+}
+
+private struct AgentCommand:Decodable {
+    var view:WireView?
+    var work:WireWork?
+    var clear:Bool?
+    var suspended:Bool?
+    var metadata:[String]?
+    var survey:UUID?
+    var labels:[String:String]?
+    var sizes:[String:[Double]]?
+}
+
+private struct AgentFrame:Encodable {
+    var layers:[LayerPacket]
+    var overview:[[Double]]?
+    var marks:[[Double]]?
+    var survey:UUID?
+    var next:Double?
+    var until:Double
+    var detail:String?
+    var history:String?
+    var seek:Double?
+    var title:String?
+    var rects:[[Double]]?
+    var pointer:[Double]?
+    var phase:String?
+    var visits:[Double]?
+    var drag:Double?
+    var call:UUID?
+}
+
+@MainActor
+private final class TimelineHost {
+    struct Paint: Equatable {
+        let cue:HostAgent.AgentTimelineCue
+        let projection:HostAgent.AgentTimelineLayout.Projection
+        let bounds:CGRect
+        let scale:CGFloat
+        let dark,reduced:Bool
+    }
+
+    private let parent=CALayer()
+    private lazy var ink=HostAgent.AgentTimelineInk(parent:parent)
+    private var focus=HostAgent.AgentTimelineFocus()
+    private var active=[AgentTimelineWork]()
+    private var painted:Paint?
+    private var geometry:HostAgent.AgentTimelineLayout?
+    private var view:WireView?
+    private var sizes=[String:[Double]](),labels=[String:String]()
+    private var suspended=false
+    var encoded=Data()
+@OVERVIEW@
+    private enum AgentOperationLog { static var callID:UUID? { nil } }
+@JOINS@
+
+    // SwiftUI Canvas front-end for the original overview marking operation.
+    private struct Path { let roundedRect:CGRect;let cornerRadius:CGFloat }
+    private enum EditorTheme {
+        struct Focus { func opacity(_ value:Double)->Double { value } }
+        static let focus=Focus()
+    }
+    private struct OverviewContext {
+        struct Fill { let amount:Double;static func color(_ value:Double)->Fill {.init(amount:value)} }
+        var rows=[[Double]]()
+        mutating func fill(_ mark:Path,with:Fill) {
+            let r=mark.roundedRect
+            rows.append([Double(r.minX),Double(r.minY),Double(r.width),Double(r.height),
+                         Double(mark.cornerRadius),with.amount])
+        }
+    }
+    private func reviewMarks(_ review:Overview,width:CGFloat,duration:Double)->[[Double]] {
+        let size=CGSize(width:width,height:15)
+        var context=OverviewContext()
+@MARKS@
+        return context.rows
+    }
+
+    func step(_ command:AgentCommand,now:Double)->AgentFrame? {
+        if let layout=command.view {
+            guard let next=layout.layout() else{return nil}
+            geometry=next
+            view=layout
+        }
+        guard let geometry,let view else{return nil}
+        let event=command.work?.native(for:view)
+        if command.work != nil && event==nil {return nil}
+        if let table=command.labels {labels=table}
+        if let table=command.sizes {sizes=table}
+        let clock=NativeClock(seconds:now,dark:view.dark,labels:labels,sizes:sizes)
+        return NativeClock.current.withValue(clock){
+            if command.clear == true {
+                active.removeAll()
+                overview=nil
+            }
+            let resumed=suspended && command.suspended==false
+            suspended=command.suspended ?? suspended
+            if suspended || command.clear == true {
+                focus = .init()
+                painted=nil
+                ink.hide(immediately:true)
+            }
+            if let id=command.survey {
+                surveyed(call:id,revision:view.revision,duration:view.duration)
+            }
+            if var work=event {
+                if work.phase == .succeeded,work.method=="timeline.cut",
+                   let removed=command.work?.removed,!removed.isEmpty {
+                    if !active.contains(where:{$0.call==work.call}) {active.append(work)}
+                    committedCuts(removed.map{($0[0],$0[1])},duration:view.duration,
+                                  revision:view.revision,call:work.call)
+                    work.commit=active.first(where:{$0.call==work.call})?.commit
+                }
+                if let i=active.firstIndex(where:{$0.call==work.call}) {
+                    if work.isActive {active[i]=work} else {active.remove(at:i)}
+                } else if work.isActive {active.append(work)}
+                remember(work)
+                if !suspended {focus.receive(work,now:now)}
+            }
+            if !suspended && (resumed || event != nil || now >= (focus.deadline ?? .infinity)) {
+                focus.advance(now:now,active:active)
+            }
+            if let cue=focus.current {
+                if let projection=geometry.project(cue,width:view.width,offset:view.offset){
+                    let bounds=CGRect(x:0,y:0,width:view.width,height:view.height)
+                    let next=Paint(cue:cue,projection:projection,bounds:bounds,scale:view.scale,
+                                   dark:view.dark,reduced:view.reduced)
+                    if next != painted || command.labels != nil || command.sizes != nil {
+                        ink.present(cue,projection:projection,bounds:bounds,scale:view.scale,
+                                    animate:!view.reduced && cue != painted?.cue)
+                        painted=next
+                    }
+                } else {
+                    let wait=active.contains {AgentTimelineWork.Action($0.method,completed:true)?.isCommit==true}
+                    let pending=cue.kind.isCommit && cue.revision >= geometry.revision
+                    ink.hide(immediately:true,handoff:!view.reduced && (pending || wait))
+                    painted=nil
+                }
+            } else if painted != nil {
+                ink.hide(immediately:view.reduced)
+                painted=nil
+            }
+            var frame=AgentFrame(layers:parent.layerList.compactMap{$0.packet()},next:focus.deadline,
+                                 until:parent.animationEnd,detail:event?.detail,history:event?.historyDetail)
+            if let input=command.metadata,input.count==2 {
+                let (time,summary,title)=HostAgent.AgentBridgeServer.metadata(input[0],input[1])
+                frame.seek=time
+                frame.title=title
+                frame.history=frame.history ?? summary
+            }
+            if let overview,overview.matches(revision:view.revision,duration:view.duration) {
+                frame.overview=overview.spans.map{[$0.start,$0.end]}
+                frame.marks=reviewMarks(overview,width:view.overviewWidth ?? view.width,duration:view.duration)
+                frame.survey=overview.survey
+            }
+            if let p=painted {
+                let proj=p.projection
+                frame.rects=proj.rects.map{ [Double($0.minX),Double($0.minY),Double($0.width),Double($0.height)] }
+                frame.pointer=[Double(proj.tip.x),Double(proj.tip.y)]
+                frame.phase=String(describing:p.cue.kind)
+                frame.visits=proj.reviewStops.map{ Double($0) }
+                frame.drag=proj.dragFrom.map{ Double($0) }
+                frame.call=p.cue.call
+            }
+            return frame
+        }
+    }
+}
+
+@MainActor @_cdecl("dogsc_agent_new")
+public func agentNew()->UnsafeMutableRawPointer {
+    Unmanaged.passRetained(TimelineHost()).toOpaque()
+}
+
+@MainActor @_cdecl("dogsc_agent_release")
+public func agentRelease(_ handle:UnsafeMutableRawPointer?) {
+    guard let handle else{return}
+    Unmanaged<TimelineHost>.fromOpaque(handle).release()
+}
+
+// A null source copies a preceding oversized result without re-applying
+// the event or sampling the animation twice.
+@MainActor @_cdecl("dogsc_agent_step")
+public func agentStep(_ handle:UnsafeMutableRawPointer?,_ now:Double,
+                      _ src:UnsafePointer<UInt8>?,_ n:Int32,
+                      _ dst:UnsafeMutablePointer<UInt8>?,_ capacity:Int32)->Int32 {
+    guard let handle,now.isFinite,n>=0,n<=16777216,capacity>=0 else {return -1}
+    let host=Unmanaged<TimelineHost>.fromOpaque(handle).takeUnretainedValue()
+    if let src {
+        host.encoded=Data()
+        guard let command=try? JSONDecoder().decode(AgentCommand.self,from:Data(bytes:src,count:Int(n))),
+              let frame=host.step(command,now:now),
+              let encoded=try? JSONEncoder().encode(frame), encoded.count < Int32.max else{return -2}
+        host.encoded=encoded
+    }
+    let count=Int32(host.encoded.count)
+    if let dst,capacity>=count { host.encoded.copyBytes(to:dst,count:Int(count)) }
+    return count
+}

@@ -1,0 +1,267 @@
+import Foundation
+import RecorderCore
+
+private enum MotionInspectorLogic {
+@SCREEN_TARGET@
+@TIMING@
+}
+
+@FOCUS_DRAG@
+@TILT_PRESET@
+
+private struct MapGeometry {
+    let sourcePixelSize:CGSize
+    var idealHeight:Double { @FOCUS_HEIGHT@ }
+@FOCUS_MATH@
+    func map(_ p:UnsafePointer<Double>,_ out:UnsafeMutablePointer<Double>) {
+        let r=focusMapRect(in:CGSize(width:p[2],height:p[3]))
+        let focus=NormalizedPoint(x:p[4],y:p[5])
+        let drag=ZoomFocusDrag(bounds:r,start:CGPoint(x:p[6],y:p[7]),focus:focus)
+        let location=drag.position(at:CGPoint(x:p[8],y:p[9]))
+        out[0]=r.minX;out[1]=r.minY;out[2]=r.width;out[3]=r.height
+        out[4]=idealHeight;out[5]=ZoomViewportTransform.compositionGuideInset
+        out[6]=location.x;out[7]=location.y
+        out[8]=isCentered(focus) ? 1:0
+    }
+}
+private struct PadGeometry {
+@TILT_LIMITS@
+@TILT_CLAMP@
+    func map(_ p:UnsafePointer<Double>,_ out:UnsafeMutablePointer<Double>) {
+        let origin=(x:p[0],y:p[1])
+        struct Change {let translation:CGSize}
+        let value=Change(translation:CGSize(width:p[2],height:p[3]))
+@TILT_CHANGE@
+        out[0]=x;out[1]=y
+        out[2]=Self.maximumX;out[3]=Self.maximumY;out[4]=Self.maximumZ
+        out[5] = -1
+        let current=EditorScreenTiltPreset.matching(rotationX:p[0],rotationY:p[1])
+        for (i,preset) in EditorScreenTiltPreset.allCases.enumerated() {
+            if current==preset {out[5]=Double(i)}
+            out[6+i*2]=preset.rotationX;out[7+i*2]=preset.rotationY
+        }
+    }
+}
+@_cdecl("dogsc_motion_geometry")
+public func motionGeometry(_ mode:Int32,_ p:UnsafePointer<Double>,_ count:Int,_ out:UnsafeMutablePointer<Double>,
+                           _ capacity:Int)->Int32 {
+    guard count>=10,capacity>=14,(0..<10).allSatisfy({p[$0].isFinite}) else{return 0}
+    if mode==0 {
+        MapGeometry(sourcePixelSize:CGSize(width:p[0],height:p[1])).map(p,out)
+    } else {PadGeometry().map(p,out)}
+    return 1
+}
+
+private struct EditorMediaSession {
+    let mediaPlan:ProjectTimelineMediaPlan?
+}
+
+private struct Preferences {
+    let rememberedZoomCreationScale:Double
+    let rememberedScreenMotionCreationStyle:ScreenMotionCreationStyle?
+}
+
+private enum Track {case screenMotion}
+private enum Selection { case screenMotion(UUID) }
+private func appLocalized(_ key:String)->String { key }
+
+// Editor-side mutations are emitted as clips, then committed by the owning
+// document so that selection, undo and autosave are part of the same gesture.
+private final class Insertion {
+    let project:RecorderProject
+    let sceneEditingProject:RecorderProject
+    let AppPreferences:Preferences
+    let playbackTime:TimeInterval
+    let timelineDuration:TimeInterval
+    var visibleTimelineTracks=Set<Track>()
+    var editorStore:Insertion { self }
+    var selection:Selection?
+    var zoom:ZoomAnimationClip?
+    var screen:ScreenMotionClip?
+
+    init(_ project:RecorderProject,_ time:Double,_ duration:Double,_ defaults:Preferences) {
+        self.project=project
+        self.AppPreferences=defaults
+        self.playbackTime=time; self.timelineDuration=duration
+        var scene=project
+        if let style=project.timeline.recordingSegment(atOutputTime:time)?.sceneStyle {
+            scene.motion=style.motion
+            scene.canvas=style.canvas
+        }
+        sceneEditingProject=scene
+    }
+    func onError(_ text:String) {}
+    func performEditorCommand(_ f:() throws->Void) { try? f() }
+    func insertZoom(_ clip:ZoomAnimationClip,actionName:String) throws { zoom=clip }
+    func replaceZoom(_ clip:ZoomAnimationClip,actionName:String) throws { zoom=clip }
+    func insertScreenMotion(_ clip:ScreenMotionClip,actionName:String) throws { screen=clip }
+
+@SHOP@
+@MAKE_SHOT@
+@MAKE_SCREEN@
+
+    func insertScreenRange(end:Double) {
+        let duration=timelineDuration
+        let drag=(start:playbackTime,end:end)
+        let screenMotionTimelineClips=project.timeline.screenMotionClips.sorted{$0.timing.startTime<$1.timing.startTime}
+        let cameraMotionTimelineClips=screenMotionTimelineClips
+        enum ScreenTrack {case screen}
+        let track=ScreenTrack.screen
+@RANGE_SCREEN@
+        screen=MotionInspectorLogic.screenClip(timing:timing,style:style,canvas:sceneEditingProject.canvas)
+    }
+}
+
+// The view's bindings depend on a timeline, selection and a media plan. Give
+// them an isolated edit buffer, then let the Windows document own the commit.
+private struct Binding<T> {
+    var get:()->T
+    var set:(T)->Void
+    var wrappedValue:T {get {get()} nonmutating set {set(newValue)}}
+}
+private final class EditBuffer {
+    let project:RecorderProject
+    let previewProject:RecorderProject
+    let sceneEditingPreviewProject:RecorderProject
+    var zoom:ZoomAnimationClip?
+    var screen:ScreenMotionClip?
+    let clipID:UUID
+    init(_ project:RecorderProject,_ scene:RecorderProject,_ id:UUID){
+        self.project=project;self.previewProject=project
+        self.sceneEditingPreviewProject=scene;clipID=id
+    }
+    func replaceProject(with next:RecorderProject, actionName:String) throws {
+        screen=next.timeline.screenMotionClips.first(where:{$0.id==clipID})
+    }
+}
+private struct SampleClock {let outputTime:Double}
+private struct NativeShotControls {
+    let editorStore:EditBuffer
+    let mediaSession:EditorMediaSession
+    let playbackController:SampleClock
+    let timelineDuration:TimeInterval
+    var clipID:UUID {editorStore.clipID}
+    var selectedZoomID:UUID? {clipID}
+    func updateZoomAnimation(_ clip:ZoomAnimationClip){editorStore.zoom=clip}
+    func updateZoomTimeAnimation(_ clip:ZoomAnimationClip){editorStore.zoom=clip}
+    func onError(_ message:String) {}
+    func updateDraft(_ change:(inout ScreenMotionClip)->Void){
+        if var target=clip {change(&target);editorStore.screen=target}
+    }
+@ZOOM_BINDINGS@
+@SCREEN_BINDINGS@
+    func screenPoint(_ shot:ScreenMotionClip)->NormalizedPoint {displayedFocusBinding(for:shot).wrappedValue}
+    func screenAnchor(_ shot:ScreenMotionClip,_ p:NormalizedPoint){displayedFocusBinding(for:shot).wrappedValue=p}
+    func screenEnter(_ i:Int){entranceBinding.wrappedValue=([nil,.bottom,.left,.right,.top] as [ScreenEntrance?])[i]}
+    func screenPace(_ v:Bool){paceModeBinding.wrappedValue=v ? .slowPush : .hold}
+    func dynamic(_ v:Bool){dynamicTiltBinding.wrappedValue=v}
+    func screenDraft(_ command:Int32,_ a:Double,_ b:Double) {
+        func applyValue(_ change:(Double)->Void) {change(a)}
+        func applyPair(_ change:(Double,Double)->Void) {change(a,b)}
+        switch command {
+@SCREEN_DRAFTS@
+        default:break
+        }
+    }
+}
+
+func runShotBinding(_ project:RecorderProject,_ media:ProjectTimelineMediaPlan,_ id:UUID,
+                    _ time:Double,_ duration:Double,_ command:Int32,_ a:Double,_ b:Double)->Data? {
+    let pref=Preferences(rememberedZoomCreationScale:1.6,rememberedScreenMotionCreationStyle:nil)
+    let insert=Insertion(project,time,duration,pref)
+    let buffer=EditBuffer(project,insert.sceneEditingProject,id)
+    let controls=NativeShotControls(editorStore:buffer,mediaSession:EditorMediaSession(mediaPlan:media),
+                                       playbackController:SampleClock(outputTime:time),timelineDuration:duration)
+    let encoder=JSONEncoder()
+    if let i=project.zoomAnimations.firstIndex(where:{$0.id==id}) {
+        let shot=project.zoomAnimations[i]
+        switch command {
+        case 0:return try? encoder.encode(controls.displayedZoomFocusBinding(i).wrappedValue)
+        case 1:controls.displayedZoomFocusBinding(i).wrappedValue = .init(x:a,y:b)
+        case 2:controls.zoomAnimationOriginBinding(i).wrappedValue = a>0 ? .automatic : .manual
+        case 3:controls.zoomAnimationTransitionDurationBinding(i,entering:true).wrappedValue = a
+        case 4:controls.zoomAnimationTransitionDurationBinding(i,entering:false).wrappedValue = a
+        case 5:controls.zoomAnimationStartBinding(i).wrappedValue=a
+        case 6:controls.zoomAnimationDurationBinding(i).wrappedValue=a
+        case 7:controls.zoomAnimationDoubleBinding(i,keyPath:\.scale).wrappedValue=a
+        case 8:
+            guard a>=0 && a<3 else{return nil}
+            buffer.zoom=insert.changingPace(of:shot,to:[ZoomPaceMode.slowPush,.pullBack,.hold][Int(a)])
+        default:return nil
+        }
+        return try? encoder.encode(buffer.zoom ?? shot)
+    }
+    if let shot=project.timeline.screenMotionClips.first(where:{$0.id==id}){
+        switch command {
+        case 0:return try? encoder.encode(controls.screenPoint(shot))
+        case 1:controls.screenAnchor(shot,.init(x:a,y:b))
+        case 2:controls.screenMotionOriginBinding(id).wrappedValue = a>0 ? .automatic : .manual
+        case 3,4,6,7,12,13,14:controls.screenDraft(command,a,b)
+        case 8:controls.screenPace(a==0)
+        case 9:
+            guard a>=0 && a<5 else{return nil}
+            controls.screenEnter(Int(a))
+        case 10:controls.dynamic(a>0)
+        case 11:
+            let maximum=MotionInspectorLogic.maximumScreenDuration(after:id,in:project.timeline,fallback:3)
+            let reset=EditorTimelineMath.defaultMotionDuration(timelineDuration:duration)
+            let state=ScreenMotionState()
+            return try? encoder.encode([maximum,reset,state.scale,state.rotationZ,state.perspective])
+        default:return nil
+        }
+        return try? encoder.encode(buffer.screen ?? shot)
+    }
+    return nil
+}
+
+struct ScreenStageHost {
+    let canvas:CanvasStyle
+    let motion:MotionStyle
+    let style:ScreenMotionCreationStyle?
+@DEMO_CLIP@
+@DEMO_GRAPH@
+    func resolve(_ t:Double,_ aspect:Double,_ reduced:Bool) -> (Double,FrameScene) {
+        let clip=shot
+        let end=clip.timing.effectEndTime
+        let time=t<0 ? (reduced ? clip.timing.duration-0.1 : end) : t
+        return (end,FrameSceneEvaluator.scene(project:example(clip),time:time,canvasSize:.init(width:600,height:340),
+                                            sourceAspectRatio:aspect))
+    }
+}
+
+@_cdecl("dogsc_texture_preview")
+public func texturePreview(_ w:Double,_ h:Double,_ time:Double,_ out:UnsafeMutablePointer<Double>)->Int32 {
+    guard w>0,h>0,time.isFinite else {return 0}
+    let frame=CGSize(width:w,height:h)
+@TEXTURE@
+    out[0]=rect.width; out[1]=rect.height
+    out[2]=zoom;out[3]=scale
+    return 1
+}
+
+func editedShot(_ project:RecorderProject,_ media:ProjectTimelineMediaPlan,_ time:Double,
+                _ duration:Double,_ scale:Double,_ mode:Int32,_ end:Double)->Data? {
+    let prefs=Preferences(rememberedZoomCreationScale:min(6,max(1,scale)),
+                          rememberedScreenMotionCreationStyle:project.motion.defaultScreenMotion)
+    let edit=Insertion(project,time,duration,prefs)
+    let encoder=JSONEncoder()
+    if mode==3 {
+        if end>time {edit.insertScreenRange(end:end)}
+        else {edit.addScreenMotionAtPlayhead()}
+        if case let .screenMotion(id)=edit.selection {
+            if let existing=project.timeline.screenMotionClips.first(where:{$0.id==id}) {return try? encoder.encode(existing)}
+        }
+        guard let motion=edit.screen else {return nil}
+        return try? encoder.encode(motion)
+    }
+    let paces:[ZoomPaceMode]=[.slowPush,.pullBack,.hold]
+    guard mode>=0,mode<3 else {return nil}
+    if end>time {
+        guard (try? edit.createZoom(in:EditorMediaSession(mediaPlan:media),start:time,end:end,
+                       duration:duration,pace:paces[Int(mode)])) != nil,let zoom=edit.zoom else {return nil}
+        return try? encoder.encode(zoom)
+    }
+    guard (try? edit.placeMovement(paces[Int(mode)],at:time,in:EditorMediaSession(mediaPlan:media),
+                                   duration:duration)) != nil,let zoom=edit.zoom else {return nil}
+    return try? encoder.encode(zoom)
+}

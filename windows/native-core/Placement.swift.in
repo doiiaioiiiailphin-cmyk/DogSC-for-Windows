@@ -1,0 +1,151 @@
+import Foundation
+import RecorderCore
+
+// The editor owns the local clipboard, file bookmarks and undo transaction.
+// This bridge receives only Codable v28 rows and project-relative identifiers.
+private func appLocalized(_ key: String) -> String { key }
+
+@PLACEMENT_PRIMARY@
+@PLACEMENT_GROUPS@
+@PLACEMENT_PAYLOAD@
+@PLACEMENT_COPIED@
+@PLACEMENT_ERROR@
+
+private enum EditorSelection: Hashable, Decodable {
+    case primarySegment(UUID), zoom(UUID), screenMotion(UUID), cameraMotion(UUID)
+    case screenEffect(UUID), mosaic(UUID), sticker(UUID), animation(UUID)
+    case audioClip(UUID), subtitle(UUID), videoClip(UUID)
+
+    var id: UUID {
+        switch self {
+        case let .primarySegment(id), let .zoom(id), let .screenMotion(id), let .cameraMotion(id),
+             let .screenEffect(id), let .mosaic(id), let .sticker(id), let .animation(id),
+             let .audioClip(id), let .subtitle(id), let .videoClip(id): id
+        }
+    }
+}
+
+private extension EditorClipPayload {
+    var originalIDs: [UUID] {
+        switch self {
+        case let .primary(parts, _): parts.map(\.id)
+        case let .zoom(part): [part.id]
+        case let .screen(part): [part.id]
+        case let .camera(part): [part.id]
+        case let .screenEffect(part): [part.id]
+        case let .mosaic(part): [part.id]
+        case let .sticker(part): [part.id]
+        case let .animation(part): [part.id]
+        case let .audio(part): [part.id]
+        case let .subtitle(part): [part.id]
+        case let .video(part): [part.id]
+        }
+    }
+}
+
+private struct PlacementSource: Decodable {
+    let id: UUID
+    let duration: TimeInterval
+}
+
+private struct PlacementReply: Encodable {
+    var timeline: ProjectTimeline?
+    var copied: EditorCopiedSelection?
+    var ids: [UUID]?
+    var startTime: TimeInterval?
+    var endTime: TimeInterval?
+    var groups: [String]?
+    var error: String?
+}
+
+private struct PlacementRequest: Decodable {
+    let timeline: ProjectTimeline
+    let sources: [PlacementSource]
+    let copied: EditorCopiedSelection?
+    let selection: [EditorSelection]?
+    let proposedTime, outputDuration, transition, frameDuration, tolerance: TimeInterval
+    let duplicate, hasCamera: Bool
+    let project: RecorderProject?
+    let groups: [String]?
+
+    private var sourceDurations: [UUID: TimeInterval] {
+        var spans: [UUID: TimeInterval] = [:]
+        for source in sources { spans[source.id] = source.duration }
+        return spans
+    }
+
+    private func snapshot(_ selections: Set<EditorSelection>) throws -> PlacementReply {
+@PLACEMENT_SNAPSHOT@
+        return PlacementReply(copied: snapshot, ids: items.flatMap { $0.payload.originalIDs },
+                              endTime: end, groups: snapshot.attributeSource?.attributeGroups.map(\.title))
+    }
+
+@PLACEMENT_MODE@
+
+    func execute() throws -> PlacementReply {
+        if let groups, let selection, let copied, let project, let source = copied.attributeSource {
+            let available = Set(source.attributeGroups)
+            let chosen = available.filter { groups.contains($0.title) }
+            let targets = Set(selection.filter { source.supportsAttributes($0) })
+            guard !chosen.isEmpty, chosen.count == groups.count, !targets.isEmpty else {
+                throw EditorClipPasteError.changedSelection
+            }
+            return try attributes(project, copied: copied, source: source, targets: targets,
+                                  available: available, chosen: chosen)
+        }
+        guard groups == nil else { throw EditorClipPasteError.changedSelection }
+        if let selection { return try snapshot(Set(selection)) }
+        guard let copied, let first = copied.items.min(by: { $0.start < $1.start })
+        else { throw EditorClipPasteError.changedSelection }
+        let before = self.timeline
+        let mode: Insertion = duplicate ? .duplicate : .paste(frameDuration: frameDuration, tolerance: tolerance)
+@PLACEMENT_PLACE@
+            return PlacementReply(timeline: timeline, ids: pasted.map(\.id), startTime: start)
+        }
+    }
+
+    private func appendTimedClip(_ item: EditorCopiedSelection.Item, at time: TimeInterval,
+                                 to timeline: inout ProjectTimeline,
+                                 newGroups: [UUID: UUID]) throws -> EditorSelection {
+@PLACEMENT_APPEND@
+
+@PLACEMENT_SNAP@
+
+@PLACEMENT_FINISH@
+
+    private func attributes(_ project: RecorderProject, copied: EditorCopiedSelection,
+                            source: EditorClipPayload, targets: Set<EditorSelection>,
+                            available: Set<ClipAttributeGroup>, chosen: Set<ClipAttributeGroup>) throws -> PlacementReply {
+@PLACEMENT_ATTRIBUTES@
+        return PlacementReply(timeline: timeline, ids: targets.map(\.id))
+    }
+
+@PLACEMENT_APPLY@
+
+@PLACEMENT_PRESERVE@
+}
+
+@_cdecl("dogsc_place")
+public func timelinePlacement(_ source: UnsafePointer<UInt8>?, _ count: Int,
+                              _ length: UnsafeMutablePointer<Int>?) -> UnsafeMutablePointer<UInt8>? {
+    guard let source, let length, count > 0 else { return nil }
+    length.pointee = 0
+    let reply: PlacementReply
+    do {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let request = try decoder.decode(PlacementRequest.self, from: Data(bytes: source, count: count))
+        reply = try request.execute()
+    } catch {
+        let reason = (error as? LocalizedError)?.errorDescription ?? EditorClipPasteError.changedSelection.errorDescription
+        reply = PlacementReply(error: reason)
+    }
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    guard let result = try? encoder.encode(reply) else { return nil }
+    let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: max(1, result.count))
+    length.pointee = result.count
+    result.copyBytes(to: buffer, count: result.count)
+    return buffer
+}
+

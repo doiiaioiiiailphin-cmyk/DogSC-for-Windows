@@ -1,0 +1,144 @@
+import Foundation
+import RecorderCore
+
+// Pinned excerpts from v0.4.3, expanded by tools/native_overlay.py.
+private @ADJUST@
+
+private @CONSTRAINTS@
+
+private @KIND@
+
+private struct MediaBounds {
+    let kind: EditorOverlayTimelineKind
+    let original: OverlayTiming
+    let sourceStart: Double
+    let playbackRate: Double
+    let sourceFileEnd: Double?
+    let isFreezeFrame: Bool
+@BOUNDS@
+
+private final class OverlayTransaction {
+    let bounds: MediaBounds
+    let originals: [OverlayTiming]
+    let mode: EditorMotionTimelineEditMode
+    let duration: Double
+    let constraints: EditorSubtitleDragConstraints?
+
+    init?(_ values: UnsafePointer<Double>, _ count: Int, _ moving: Int,
+          _ code: Int32, _ duration: Double) {
+        guard duration.isFinite, duration>0, count>0, moving>0, moving<=count,
+              count<=1_000_000, (0...2).contains(code), code==0 || moving==1 else { return nil }
+        mode=[EditorMotionTimelineEditMode.move, .leading, .trailing][Int(code)]
+        self.duration=duration
+        let kinds: [EditorOverlayTimelineKind]=[.screenEffect,.mosaic,.sticker,.animation,.audio,.subtitle,.video]
+        var original=[OverlayTiming]()
+        var subtitles=[OverlayTiming]()
+        var others=[OverlayTiming]()
+        for index in 0..<count {
+            let p=values.advanced(by:index*3)
+            guard p[0].isFinite, p[1].isFinite,p[1]>0, (p[0]+p[1]).isFinite,
+                  let kind=Int(exactly:p[2]), kinds.indices.contains(kind) else { return nil }
+            let t=OverlayTiming(startTime:p[0],duration:p[1])
+            if index<moving {
+                original.append(t)
+                if kinds[kind] == .subtitle { subtitles.append(t) }
+            } else { others.append(t) }
+        }
+        let media=values.advanced(by:count*3)
+        guard media[0].isFinite,media[1].isFinite,media[1]>0,media[2].isFinite else { return nil }
+        let kind=kinds[Int(values[2])]
+        originals=original
+        bounds=MediaBounds(kind:kind,original:original[0],sourceStart:media[0],playbackRate:media[1],
+                           sourceFileEnd:media[2]>0 ? media[2] : nil,isFreezeFrame:media[3] != 0)
+        if kind != .subtitle {
+            constraints=nil
+        } else if moving==1 {
+            constraints = .forSingle(original:original[0],others:others,duration:duration)
+        } else {
+            constraints = .forGroup(originals:original,subtitles:subtitles,others:others,duration:duration)
+        }
+    }
+
+    func sample(_ delta: Double, _ out: UnsafeMutablePointer<Double>, _ length: Int) -> Int32 {
+        guard delta.isFinite,length>=2*originals.count else { return 0 }
+        let original=originals[0]
+        let hold=bounds.isFreezeFrame && mode == .trailing
+        var value=EditorOverlayTimingEditing.adjustedTiming(
+            original:original,mode:mode,delta:delta,
+            timelineDuration:hold ? max(duration,original.endTime+delta) : duration,
+            minimumLeadingStartTime:bounds.minimumLeadingStartTime,
+            maximumTrailingEndTime:bounds.maximumTrailingEndTime)
+        if let constraints {
+            if originals.count>1 {
+                value.startTime=original.startTime + constraints.resolvedGroupDelta(
+                    wanted:value.startTime-original.startTime)
+            } else {
+                value=constraints.resolvedSingle(value,original:original,mode:mode)
+            }
+        }
+        out[0]=value.startTime
+        out[1]=value.duration
+        // EditorTimelineOverlayTracks.updateOverlayTimingDraft moves each
+        // additional selected overlay with the resolved delta and its own end limit.
+        let groupDelta=value.startTime-original.startTime
+        for i in 1..<originals.count {
+            let item=originals[i]
+            out[2*i]=min(max(item.startTime+groupDelta,0),max(duration-item.duration,0))
+            out[2*i+1]=item.duration
+        }
+        return 1
+    }
+}
+
+@_cdecl("dogsc_overlay_begin")
+public func overlayBegin(_ input:UnsafePointer<Double>?,_ length:Int,_ moving:Int,
+                         _ mode:Int32,_ duration:Double)->UnsafeMutableRawPointer? {
+    guard let input,length>=7,(length-4)%3==0,
+          let tx=OverlayTransaction(input,(length-4)/3,moving,mode,duration) else { return nil }
+    return Unmanaged.passRetained(tx).toOpaque()
+}
+
+@_cdecl("dogsc_overlay_sample")
+public func overlaySample(_ handle:UnsafeMutableRawPointer?,_ delta:Double,
+                          _ output:UnsafeMutablePointer<Double>?,_ size:Int)->Int32 {
+    guard let handle, let output else {return 0}
+    return Unmanaged<OverlayTransaction>.fromOpaque(handle).takeUnretainedValue().sample(delta,output,size)
+}
+
+@_cdecl("dogsc_overlay_finish")
+public func overlayFinish(_ handle:UnsafeMutableRawPointer?) {
+    if let handle { Unmanaged<OverlayTransaction>.fromOpaque(handle).release() }
+}
+
+// Selection-only timing, with no media file access. The slim preview document
+// already contains movement curves. Overlay intervals come from the picked row.
+private enum EditorSelection {
+    case zoom(UUID), screenMotion(UUID), cameraMotion(UUID)
+    case screenEffect(UUID), mosaic(UUID), sticker(UUID), other
+}
+private @REVEAL@
+
+func runTimelineReveal(_ project:RecorderProject,_ id:UUID,_ kind:Int32,
+                        _ time:Double,_ duration:Double,_ start:Double,_ length:Double)->Double {
+    let timing=OverlayTiming(startTime:start,duration:length)
+    var input=project
+    let selection:EditorSelection
+    switch kind {
+    case 0: selection = .zoom(id)
+    case 1: selection = .screenMotion(id)
+    case 2: selection = .cameraMotion(id)
+    case 3:
+        input.timeline.screenEffectClips=[ScreenEffectClip(id:id,timing:timing,lens:RecordingLens())]
+        selection = .screenEffect(id)
+    case 4:
+        input.timeline.mosaicClips=[MosaicClip(id:id,timing:timing)]
+        selection = .mosaic(id)
+    case 5:
+        input.timeline.stickerClips=[StickerClip(id:id,timing:timing,relativePath:"")]
+        selection = .sticker(id)
+    default: return -1
+    }
+    return EditorTimelineSelectionReveal.time(for:selection,in:input,currentTime:time,
+                                              outputDuration:duration) ?? -1
+}
+

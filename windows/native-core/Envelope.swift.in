@@ -1,0 +1,142 @@
+// Offscreen adapter for EditorZoomEnvelope. The original Swift source owns
+// geometry, sampled transition paths, hit regions, drag math and draw order.
+// Windows receives the same drawing operations as the SwiftUI canvas.
+import Foundation
+import RecorderCore
+
+private struct EdgeInsets {let top,leading,bottom,trailing:CGFloat}
+private struct Color:Equatable {
+    let role:Double
+    var alpha:Double=1
+    static var white:Self {Self(role:2)}
+    func opacity(_ value:Double)->Self{Self(role:role,alpha:alpha*value)}
+}
+private enum EditorTheme {
+    static var focus:Color {Color(role:0)}
+    static func chrome(_ alpha:Double)->Color {Color(role:1,alpha:alpha)}
+    static var panelSurface:Color {Color(role:3)}
+}
+private struct Paint {
+    let tint:Color
+    static func color(_ tint:Color)->Self{Self(tint:tint)}
+}
+private struct StrokeStyle {
+    enum Cap {case butt,round}
+    var lineWidth:CGFloat
+    var lineCap:Cap = .butt
+    var lineJoin:Cap = .butt
+    var dash:[CGFloat]=[]
+}
+private struct Path {
+    var values=[Double]()
+    init(){}
+    init(ellipseIn r:CGRect){values=[2,r.minX,r.minY,r.width,r.height]}
+    mutating func move(to p:CGPoint){values += [0,p.x,p.y]}
+    mutating func addLine(to p:CGPoint){values += [1,p.x,p.y]}
+    mutating func closeSubpath(){values.append(3)}
+}
+private final class Output {
+    var draws=[[Double]]()
+    func emit(_ path:Path,_ paint:Paint,_ style:StrokeStyle) {
+        var command:[Double]=[paint.tint.role,paint.tint.alpha,style.lineWidth,
+                              style.lineCap == .round ? 1 : 0,Double(style.dash.count)]
+        command.append(contentsOf:style.dash.map { Double($0) })
+        command += path.values
+        draws.append(command)
+    }
+    func stroke(_ p:Path,with paint:Paint,style:StrokeStyle){emit(p,paint,style)}
+    func stroke(_ p:Path,with paint:Paint,lineWidth:CGFloat){emit(p,paint,StrokeStyle(lineWidth:lineWidth))}
+    func fill(_ p:Path,with paint:Paint){emit(p,paint,StrokeStyle(lineWidth:0))}
+}
+private struct Binding {
+    var wrappedValue:Double
+}
+private struct EditorConsoleHUD {
+    static var shared:Self {Self()}
+    func show(label:String,value:String){}
+}
+private enum EditorSliderValueFormat {
+    case multiplier,seconds
+    func text(for value:Double)->String {String(value)}
+}
+
+@ENVELOPE_TYPES@
+
+private final class Envelope {
+    let previewProject:RecorderProject
+    var editorStore:Envelope {self}
+    let track:ZoomAnimationTrack
+    let animation:ZoomAnimationClip
+    let playbackTime:Double
+    private var activeNode:Node?
+    private var hoveredNode:Node?
+    private var frozenTotal:Double?
+    private let curveCache=EnvelopeCurveCache()
+    var scale,enter,exit:Binding
+
+    init(_ project:RecorderProject,_ clips:ZoomAnimationTrack,_ shot:ZoomAnimationClip,_ time:Double) {
+        previewProject=project
+        track=clips
+        animation=shot
+        playbackTime=time
+        scale=Binding(wrappedValue:shot.scale)
+        enter=Binding(wrappedValue:shot.enterDuration)
+        exit=Binding(wrappedValue:shot.exitDuration)
+    }
+
+@ENVELOPE_FIELDS@
+@ENVELOPE_MATH@
+
+    func evaluate(_ w:Double,_ px:Double,_ py:Double,_ node:Int,_ drag:Bool,_ duration:Double)->Data? {
+        let plot=plotRect(in:CGSize(width:w,height:height))
+        if duration>0 {frozenTotal=duration}
+        let cursor=CGPoint(x:px,y:py)
+        let hit=nearestNode(to:cursor,plot:plot,within:drag ? 26 : 22)
+        if drag {
+            activeNode=Node.allCases.indices.contains(node) ? Node.allCases[node] : hit
+            if let activeNode {move(activeNode,to:cursor,plot:plot)}
+        } else {hoveredNode=hit}
+        let drawing=drawing(plot:plot)
+        let context=Output()
+        draw(context,drawing)
+@ENVELOPE_SPANS@
+        let labels=spans.filter {$0.2-$0.1>30}.map {[Double($0.1),Double($0.2),Double(plot.maxY+15)]}
+        let titles=spans.filter {$0.2-$0.1>30}.map {$0.0}
+        let active=(drag ? activeNode : hoveredNode).flatMap {Node.allCases.firstIndex(of:$0)} ?? -1
+        let marks:[[Double]]=zip(visibleNodes,drawing.nodes).map { node,mark in
+            [Double(Node.allCases.firstIndex(of:node) ?? -1),Double(mark.point.x),Double(mark.point.y)]
+        }
+        let values:[Double]=[scale.wrappedValue,enter.wrappedValue,exit.wrappedValue]
+        struct Response:Encodable {
+            var paths:[[Double]]
+            var plot:[CGFloat]
+            var levels:[CGFloat]
+            var labels:[[Double]]
+            var titles:[String]
+            var node:Int
+            var points:[[Double]]
+            var values:[Double]
+            var transition:[Double]
+            var priorScale:Double
+            var duration:Double
+        }
+        let source=previewProject.zoomAnimations.first(where:{$0.id==animation.id}) ?? animation
+        let resolved=[animation.enterDuration,animation.exitDuration,animation.endTime,
+                      source.requestedEnterDuration,source.requestedExitDuration(),source.endTime]
+        let previous=track.adjacentPreviousClip(to:source)?.scale ?? 1
+        return try? JSONEncoder().encode(Response(paths:context.draws,plot:[plot.minX,plot.minY,plot.width,plot.height],
+                levels:drawing.rules,labels:labels,titles:titles,node:active,points:marks,values:values,
+                transition:resolved,priorScale:previous,duration:total))
+    }
+    private func draw(_ context:Output,_ drawing:EnvelopeDrawing) {
+@ENVELOPE_STROKES@
+    }
+}
+
+func envelopeData(_ project:RecorderProject,_ track:ZoomAnimationTrack,_ id:UUID,
+                  _ p:UnsafePointer<Double>)->Data? {
+    guard let clip=project.zoomAnimations.first(where:{$0.id==id}) else{return nil}
+    let target=track.forTarget(clip.target)
+    let resolved=target.animations.first(where:{$0.id==id}) ?? clip
+    return Envelope(project,target,resolved,p[0]).evaluate(p[1],p[2],p[3],Int(p[4]),p[5] != 0,p[6])
+}

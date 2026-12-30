@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DogSC · 原版控件核对</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:13px "Segoe UI","Microsoft YaHei UI",sans-serif;background:#f5f6fa;color:#1c2638}
+header,nav,section,.line{display:flex;align-items:center;gap:12px}
+header{padding:14px 20px;color:#fff;background:#182236}header strong{font-size:17px}header span{color:#b8c5d6}
+nav{background:white;border-bottom:1px solid #dce2ec;padding:10px 16px;flex-wrap:wrap;gap:8px}
+input,button,select,a{font:inherit}input:not([type="checkbox"]),button,select{color:inherit;border:1px solid #d4dae6;border-radius:6px;background:#fff;padding:6px 9px;min-height:32px;max-width:100%}
+button,a,select{cursor:pointer}button:hover,button:focus-visible{background:#e6eefb;color:#133f87}button:disabled{opacity:.4;cursor:default}
+input[type=search]{width:235px}input:focus,select:focus{outline:2px solid #97b5ff}select{max-width:225px}a{color:#2454a8;text-decoration:none}a:hover{text-decoration:underline}
+header a{color:#d4e7fd}b{font-weight:600}.sp{flex:1}.mono{font-family:Consolas,monospace}.minor{font-size:12px;color:#63718b}
+main{display:grid;grid-template-columns:224px minmax(360px,1fr) 308px;height:calc(100vh - 108px);min-height:515px}
+aside,article{display:flex;flex-direction:column;min-height:0;min-width:0}aside{background:white;border-right:1px solid #dce2ec}aside:last-child{border-right:0;border-left:1px solid #dce2ec}
+section{padding:12px;border-bottom:1px solid #e8ebf1;flex-wrap:wrap;gap:7px}h2{font-size:14px;margin:0;overflow-wrap:anywhere}
+#shots,#items{overflow-y:auto;flex:1;min-height:110px}#items{border-top:1px solid #e4e9f1}
+aside button{display:block;border:0;border-radius:0;text-align:left;width:100%;background:transparent;padding:9px 12px;overflow-wrap:anywhere}
+aside button b,aside button small{display:block}aside button small{font-size:11px;color:#63718b;margin-top:4px}
+button.selected{background:#e0ebff;color:#164c9b;box-shadow:inset 3px 0 #356bd5}
+#stage{position:relative;overflow:auto;flex:1;padding:14px;background:#e6eaf1;display:flex}
+#image{position:relative;margin:auto;flex:none;box-shadow:0 4px 20px #13284926;background:#fff;overflow:hidden}
+#png{width:100%;height:100%;display:block;pointer-events:none}#marks,#grid{position:absolute;inset:0;overflow:hidden}
+#grid{pointer-events:none;background-image:linear-gradient(to right,#0974f444 1px,transparent 1px),linear-gradient(to bottom,#0974f444 1px,transparent 1px);background-size:var(--step) var(--step)}
+#marks{cursor:crosshair}.mark{pointer-events:none;position:absolute;outline:1px solid #137abc66;outline-offset:-1px}
+.mark.pick{outline:2px solid #e94b18;outline-offset:-1px;background:#f6761f24;z-index:3}
+.mark.hover{outline:2px solid #0b7cdf;z-index:4}#info{padding:14px 12px;overflow-y:auto;max-height:48%;min-height:134px}
+#info h2{margin-bottom:8px}#info dl{display:grid;grid-template-columns:68px 1fr;gap:6px 7px;margin:0}
+dt{color:#63718b}dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}#fields{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;width:100%;padding:9px 0 14px}
+#fields span{background:#edf3ff;color:#244c85;text-align:center;padding:6px;border-radius:5px;font:13px Consolas,monospace}
+#fields small{display:block;margin-bottom:3px;color:#677691}pre{font:12px Consolas,monospace;white-space:pre-wrap;word-break:break-all}
+summary{cursor:pointer;color:#2454a8;margin-top:10px}#file{max-width:100%;overflow-wrap:anywhere}article>section{background:#fff}
+label{display:inline-flex;gap:4px;align-items:center}input[type=checkbox]{accent-color:#2454a8}
+@media(max-width:1080px){main{grid-template-columns:178px minmax(312px,1fr) 267px}select{max-width:155px}#stage{padding:7px}}
+[hidden]{display:none!important}
+#win{width:100%;height:100%;display:block;position:absolute;inset:0;pointer-events:none}
+#matchBox{padding:8px 9px;margin:0 0 10px;border:1px solid #b9d9d5;background:#eff9f6;border-radius:6px;color:#20564b;line-height:1.65}
+#matchBox.diff{border-color:#f0cbac;background:#fff6ec;color:#993409}
+#modebar{flex-wrap:wrap;gap:9px}
+</style>
+</head>
+<body>
+<header><strong>DogSC 原版控件核对</strong><span>macOS 0.4.3 (28)</span><span id="total" class="sp"></span><a href="文字排版.csv">文字排版</a><a href="截图索引.csv">截图索引</a><a href="控件参数.sqlite3">参数数据库</a></header>
+<nav>
+<input id="search" type="search" placeholder="搜索控件名称、标识或界面" aria-label="搜索">
+<select id="scene" aria-label="界面"><option value="">全部界面</option></select>
+<select id="theme" aria-label="外观"><option value="">全部外观</option><option value="light">浅色</option><option value="dark">深色</option></select>
+<select id="lang" aria-label="语言"><option value="">全部语言</option><option value="zh">中文</option><option value="en">英文</option></select>
+<label><input id="unique" type="checkbox" checked>去除重复截图</label>
+<label><input id="usable" type="checkbox" checked>只看已采集控件</label>
+<label id="pairedFilter"><input id="paired" type="checkbox">仅看双端对照</label>
+<label><input id="type" type="checkbox">含字体参数</label>
+<label><input id="verified" type="checkbox">排版核验通过</label>
+<button id="reset">清除筛选</button>
+<a href="差异.csv" id="csv">对照表</a>
+</nav>
+<main>
+<aside><section><b>界面状态</b><span id="hits" class="minor"></span></section><div id="shots"></div></aside>
+<article>
+<section><b id="file" class="sp"></b><a id="full" target="_blank">PNG 原图</a><a id="mesh" target="_blank">标尺网格</a><a id="record" target="_blank">采集记录</a></section>
+<section id="modebar">
+<select id="platform" aria-label="图像来源"><option value="0">macOS 原图</option><option value="1">Windows 实测</option><option value="0.5">半透明叠加</option><option value="difference">像素差异</option></select>
+<select id="zoom" aria-label="缩放"><option value="fit">适应窗口</option><option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option><option value="4">400%</option></select>
+<label><input type="checkbox" id="all">控件边界</label>
+<label><input type="checkbox" id="ruler">坐标网格</label>
+<span class="sp"></span><span id="coords" class="minor mono"></span>
+</section>
+<div id="stage"><div id="image" style="isolation:isolate"><img id="png" alt="macOS 原版窗口截图"><img id="win" alt="Windows 移植版实测截图" hidden><div id="grid" hidden></div><div id="marks"></div></div></div>
+<section><span id="notice" class="minor"></span></section>
+</article>
+<aside><section><b class="sp">控件参数</b><span class="minor">窗口左上角为原点 · pt</span></section>
+<div id="info"></div><section><b>控件列表</b><span id="num" class="minor"></span><span class="sp"></span><label><input type="checkbox" checked id="bounds">窗内</label></section><div id="items"></div>
+</aside></main>
+<script src="索引.js"></script>
+<script src="差异.js"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id),index=DB.index,terms=DB.terms,counts=DB.counts,root="../macOS-0.4.3-28/";
+let current, rows=[], picked, hover, packet, query="",fit=1,seq=0;
+const cache=new Map();
+const paired=new Map((window.CHECK?.scenes||[]).map(m=>[[m.run,m.state,m.macSHA].join("|"),m]));
+const match=s=>s?paired.get([s.run,s.state,s.sha256].join("|")):null;
+$("pairedFilter").hidden=$("csv").hidden=!paired.size;
+function setPlatform(){
+  const scene=match(current),v=$("platform").value;
+  $("platform").hidden=!scene;$("win").hidden=!scene||v==="0";
+  $("png").style.opacity="1";
+  $("png").style.clipPath="";
+  $("win").style.cssText="";
+  $("image").style.background="";
+  if(scene){
+    if(scene.isolated){
+      const [x,y,w,h]=scene.winPane,dx=100/current.width,dy=100/current.height;
+      Object.assign($("win").style,{left:x*dx+"%",top:y*dy+"%",width:w*dx+"%",height:h*dy+"%"});
+      if(v==="1"||v==="difference"){
+        $("image").style.background="#d5dbe4";
+        if(v==="1")$("png").style.opacity="0";
+        else $("png").style.clipPath="inset("+[y*dy,100-(x+w)*dx,100-(y+h)*dy,x*dx].join("% ")+"%)";
+      }
+    }
+    const diff=v==="difference"&&scene.diff;
+    if(scene.transparent){
+      $("image").style.background=diff?"black":(current.theme==="dark"?"#262a32":"#f2f4f7");
+      $("png").style.opacity=diff?0:1-Number(v);
+    }
+    if($("win").getAttribute("src")!==(diff||scene.windows))$("win").src=diff||scene.windows;
+    $("win").style.opacity=v==="difference"?1:v;
+    $("win").style.mixBlendMode=v==="difference"&&!diff?"difference":"normal";
+    $("full").href=diff||(v==="1"?scene.windows:root+current.png);
+  }
+}
+$("platform").onchange=()=>{setPlatform();renderMarks()};
+function node(tag,text,cls){const v=document.createElement(tag); if(text!=null)v.textContent=text;if(cls)v.className=cls;return v}
+function put(key,info){cache.set(key,info);if(cache.size>10)cache.delete(cache.keys().next().value); if(current&&current.key===key)populate(info)}
+function itemName(n){return n.label||n.identifier||n.role||"控件"}
+function matches(n){return !query||[n.label,n.identifier,n.role,n.extra?.lineText].filter(Boolean).some(v=>v.toLowerCase().includes(query))}
+function accepts(n){
+  if($("verified").checked)return n.source==="SwiftUI.Text.Layout"&&n.font&&n.in_bounds&&
+    (n.extra?.samePNG||n.extra?.line?.region?.same)&&!n.extra?.hidden&&!n.extra?.line?.truncated;
+  return !$("type").checked||n.font
+}
+function display(n){return n!=null?String(Math.round(n*100)/100):"—"}
+function filter(hint){
+  query=$("search").value.trim().toLowerCase();
+  let ids=new Set(),seen=new Set(),list=[];
+  const lookup=$("verified").checked?DB.verified:$("type").checked?DB.types:terms;
+  if(query)for(const [word,places] of (lookup||terms))if(word.toLowerCase().includes(query))for(const id of places)ids.add(id);
+  let order=[...index].reverse();
+  for(let i of order){
+    if($("paired").checked&&!match(i))continue;
+    if($("type").checked&&!i.fonts)continue;
+    if($("verified").checked&&!i.layout)continue;
+    if($("scene").value&&i.scene!==$("scene").value||$("theme").value&&i.theme!==$("theme").value||$("lang").value&&!i.language.startsWith($("lang").value))continue;
+    if($("usable").checked&&i.nodes<1)continue;
+    if(query&&!ids.has(i.id)&&![i.scene,i.state,i.run].join(" ").toLowerCase().includes(query))continue;
+    if($("unique").checked&&seen.has(i.sha256))continue;
+    seen.add(i.sha256);list.push(i)
+  }
+  $("hits").textContent=list.length+" 张";
+  const fragment=document.createDocumentFragment();
+  for(let i of list){
+    let btn=node("button");btn.id="shot-"+i.id;
+    btn.append(node("b",i.state+(match(i)?"  ·  双端":"")),node("small",i.scene),node("small",[i.theme==="dark"?"深色":i.theme==="light"?"浅色":"—",i.width+" × "+i.height,i.nodes+" 项"].join(" · ")));
+    btn.onclick=()=>select(i);fragment.append(btn)
+  }
+  $("shots").replaceChildren(fragment);
+  const preferred=index.find(s=>s.id===hint);
+  if(list.length)select(list.find(s=>s.id===hint)||list.find(s=>s.sha256===preferred?.sha256)||list[0]);
+  else{current=null;$("image").hidden=true;$("file").textContent="无匹配界面";populate({items:[],palette:{}});for(let id of ["full","mesh","record"])$(id).hidden=true;$("notice").textContent="请更换关键词或清除筛选。"}
+}
+function select(s){
+  current=s;picked=null;hover=null;
+  let last=$("shots").querySelector(".selected");if(last)last.className="";
+  let btn=$("shot-"+s.id);btn.className="selected";btn.scrollIntoView({block:"nearest"});
+  $("file").textContent=s.state+" · "+s.width+" × "+s.height;
+  for(let [id,url] of [["full",s.png],["mesh",s.grid],["record",s.source]]){
+    $(id).hidden=!url;$(id).href=root+url;
+  }
+  $("notice").textContent=[s.scene,s.language,s.method,"运行 "+s.run,s.nodes?"点击图中控件查看参数。":"该截图没有匹配的控件记录。"].join("  ·  ");
+  if(match(s)?.isolated)$("notice").textContent+="  ·  Windows 单独采集弹层，像素统计仅含不透明区域。";
+  if(match(s)?.transparent){
+    const a=match(s).position;
+    $("notice").textContent+="  ·  透明图层，差异图包含透明度。";
+    if(a?.stops)$("notice").textContent+="  ·  "+a.stops+" 个动画位置，最大偏差 "+a.max.toPrecision(3)+" 点。";
+  }
+  $("image").hidden=false;$("png").src=root+s.png;$("coords").textContent="";resize();
+  setPlatform();
+  $("info").replaceChildren();$("items").replaceChildren();$("marks").replaceChildren();rows=[];
+  if(!s.key){populate({items:[],palette:{}});return}
+  if(cache.has(s.key))return populate(cache.get(s.key));
+  const script=node("script");script.src="数据/"+s.key+".js";script.onload=()=>script.remove();script.onerror=()=>{$("info").textContent="控件文件读取失败。"};document.head.append(script)
+}
+function populate(info){
+  packet=info;rows=info.items;
+  let candidates=rows.filter(r=>r.in_bounds&&matches(r));
+  candidates=candidates.filter(accepts);
+  const pair=match(current);
+  if(pair?.isolated)candidates.sort((a,b)=>Number(pair.controls.some(c=>c.mac.seq===b.seq))-Number(pair.controls.some(c=>c.mac.seq===a.seq)));
+  picked=(query?candidates.find(r=>r.label?.toLowerCase()===query):pair?.isolated?candidates[0]:candidates.find(r=>r.identifier==="editor.effects.compare")||candidates.find(r=>r.identifier&&r.role.includes("Button")))||candidates[0]||null;
+  renderItems();detail();renderMarks()
+}
+function renderItems(){
+  let list=rows.filter(n=>!$("bounds").checked||n.in_bounds);
+  list=list.filter(accepts);
+  if(query&&list.some(matches))list=list.filter(matches);
+  $("num").textContent=list.length+" 项";const f=document.createDocumentFragment();
+  for(let n of list){
+    let b=node("button");b.id="ctrl-"+n.seq;b.className=picked===n?"selected":"";
+    b.append(node("b",itemName(n)),node("small",[n.role,display(n.w)+" × "+display(n.h)].join(" · ")));
+    b.onclick=()=>choose(n,true);b.onmouseenter=()=>{hover=n;renderMarks()};b.onmouseleave=()=>{hover=null;renderMarks()};f.append(b)
+  }
+  $("items").replaceChildren(f)
+}
+function choose(n,scroll){
+  picked=n;hover=null;detail();renderMarks();
+  let b=$("items").querySelector(".selected");if(b)b.className="";
+  let target=$("ctrl-"+n.seq);if(target){target.className="selected";if(!scroll)target.scrollIntoView({block:"nearest"})}
+  if(scroll){let mark=$("marks").querySelector(".pick");if(mark)mark.scrollIntoView({block:"nearest",inline:"nearest"})}
+}
+function detail(){
+ let e=$("info");e.replaceChildren();let n=picked;
+ if(!n){e.textContent="没有可显示的控件";return}
+ e.append(node("h2",itemName(n)));
+ const boxes=node("div");boxes.id="fields";
+ for(let k of ["x","y","w","h"]){let s=node("span");s.append(node("small",k.toUpperCase()),document.createTextNode(display(n[k])));boxes.append(s)}
+ e.append(boxes);
+ const check=match(current)?.controls.find(v=>v.mac.seq===n.seq);
+ if(check){
+   let panel=node("div");panel.id="matchBox";
+   if(check.status!=="exact"||check.enabled==="delta"||check.selection==="delta"||["format","delta"].includes(check.value))panel.className="diff";
+   panel.append(node("b",check.status==="exact"?"Windows 位置与尺寸一致":check.status==="rounded"?"Windows 取整后吻合":check.status==="delta"?"Windows 位置或尺寸有偏差":"Windows 待匹配"));
+   if(check.windows){
+     panel.append(node("div","实测  "+check.windows.box.map(display).join(" / "),"mono"));
+     if(check.status==="delta"||check.status==="rounded")panel.append(node("div","差值  "+check.delta.map(display).join(" / "),"mono"));
+     if(check.windows.shortcut)panel.append(node("div","快捷键  "+check.windows.shortcut));
+     let list=[];
+     if(check.enabled!=="unknown")list.push("启用状态"+(check.enabled==="exact"?"一致":"有差异")+(check.mac.explicitEnabled?"":"（按控件记录推断）"));
+     if(check.selection!=="unknown")list.push("选中状态"+(check.selection==="exact"?"一致":"有差异")+(check.mac.explicitSelected?"":"（按控件记录推断）"));
+     if(check.value&&check.value!=="unknown"){
+       const a=check.mac.readout,b=check.windows.readout;
+       list.push(check.value==="exact"?"读数一致 "+a:"Mac "+a+"  /  Windows "+b);
+     }
+     if(check.windows?.domain)list.push("Windows 范围 "+check.windows.domain.join(" – ")+(check.windows.suffix||""));
+     if(list.length)panel.append(node("div",list.join(" · ")));
+   }
+   panel.append(node("div","区域 RGB 平均绝对误差 "+display(check.rgb.mae)+" / 255"));e.append(panel)
+ }
+ let dl=node("dl");
+ const lines=[["标识",n.identifier],["类型",n.role],["数据来源",n.source],["提示",n.help],["值",n.value],["操作",n.actions?.join("、")],["可用",n.enabled==null?null:(n.enabled?"是":"否")],["选中",n.selected==null?null:(n.selected?"是":"否")],["字体",n.font?.name],["字号",n.font?.points]];
+ if(n.font?.AXFontName)lines.push(["辅助字体",n.font.AXFontName],["辅助字号",n.font.AXFontSize]);
+ if(n.extra?.lineBox)lines.push(["整行",n.extra.lineText],["行框",n.extra.lineBox.map(display).join(" / ")],
+   ["上伸 / 下伸",[n.extra.line.ascent,n.extra.line.descent].map(display).join(" / ")],
+   ["截断",n.extra.line.truncated?"是":"否"],["层级",n.extra.hidden?"后方隐藏页":"当前页"]);
+ if(n.extra?.baseline)lines.push(["基线",n.extra.baseline.map(display).join(" / ")]);
+ if(n.extra?.textRGBA)lines.push(["文字 RGBA",n.extra.textRGBA.map(v=>display(v*255)).join(" / ")]);
+ if(n.extra?.samePNG!=null)lines.push(["副本核验",n.extra.samePNG?"与原始 PNG 相同":"与原始 PNG 有差异"]);
+ const region=n.extra?.line?.region;
+ if(region)lines.push(["文字区域",region.same?"像素一致":region.changed?"有差异":"无可见像素"],
+   ["变化像素",region.changed+" / "+region.pixels],["最大通道差",region.maxDelta]);
+ for(const [title,value] of lines)if(value!=null&&value!=="")dl.append(node("dt",title),node("dd",value));
+ e.append(dl);
+ for(const [label,fields] of [["原始字段",n],["当前外观色值",packet?.palette]]){
+   if(fields&&Object.keys(fields).length){let d=node("details");d.append(node("summary",label),node("pre",JSON.stringify(fields,null,2)));e.append(d)}
+ }
+ e.scrollTop=0
+}
+function resize(){
+ const s=current; if(!s)return;
+ const v=$("stage"),im=$("image");
+ fit=$("zoom").value==="fit"?Math.min(1,(v.clientWidth-30)/s.width,(v.clientHeight-30)/s.height):+$("zoom").value;
+ im.style.width=fit*s.width+"px";im.style.height=fit*s.height+"px";
+ $("grid").style.setProperty("--step",Math.max(1,fit*16*s.scale)+"px");renderMarks()
+}
+function renderMarks(){
+ let s=current,box=$("marks");box.replaceChildren();if(!s)return;
+ let f=document.createDocumentFragment();
+ for(let n of rows){
+   if(!n.in_bounds||n!==picked&&n!==hover&&!$("all").checked)continue;
+   if(match(s)?.isolated&&["1","difference"].includes($("platform").value)&&!match(s).controls.some(c=>c.mac.seq===n.seq))continue;
+   let b=node("div",null,"mark"+(n===picked?" pick":"")+(n===hover?" hover":""));
+   b.style.cssText="left:"+(n.x*s.scale/s.width*100)+"%;top:"+(n.y*s.scale/s.height*100)+"%;width:"+(n.w*s.scale/s.width*100)+"%;height:"+(n.h*s.scale/s.height*100)+"%";f.append(b)
+ }
+ box.append(f)
+}
+function locate(e){
+ if(!current)return;
+ const r=$("image").getBoundingClientRect(),x=(e.clientX-r.x)/(fit*current.scale),y=(e.clientY-r.y)/(fit*current.scale);
+ $("coords").textContent="X "+display(x)+"   Y "+display(y);
+ return rows.filter(v=>accepts(v)&&v.in_bounds&&v.x<=x&&x<v.x+v.w&&v.y<=y&&y<v.y+v.h).sort((a,b)=>a.w*a.h-b.w*b.h||a.seq-b.seq)[0]
+}
+$("marks").onmousemove=e=>{let n=locate(e);if(n!==hover){hover=n;renderMarks()}};
+$("marks").onmouseleave=()=>{hover=null;renderMarks()};
+$("marks").onclick=e=>{let n=locate(e);if(n)choose(n,false)};
+$("total").textContent=counts.windows.toLocaleString()+" 张含控件的原图 · "+counts.controls.toLocaleString()+" 条观测记录";
+for(let name of [...new Set(index.map(v=>v.scene))].sort())$("scene").add(new Option(name,name));
+for(let id of ["scene","theme","lang","unique","usable","paired","type","verified"])$(id).onchange=()=>filter(current?.id);
+$("search").oninput=()=>{clearTimeout(seq);seq=setTimeout(()=>filter(current?.id),120)};
+$("reset").onclick=()=>{for(let id of ["scene","theme","lang","search"])$(id).value="";$("unique").checked=$("usable").checked=true;$("paired").checked=$("type").checked=$("verified").checked=false;$("platform").value="0";filter(start)};
+$("all").onchange=renderMarks;$("bounds").onchange=renderItems;$("zoom").onchange=resize;
+$("ruler").onchange=()=>$("grid").hidden=!$("ruler").checked;
+function size(){document.querySelector("main").style.height=(window.innerHeight-document.querySelector("main").offsetTop)+"px";resize()}
+window.addEventListener("resize",size);
+const start=[...index].reverse().find(s=>s.scene==="editor-parameters"&&s.state==="effects"&&s.theme==="light"&&s.nodes)?.id;
+const layout=location.hash==="#typography";
+if(layout)$("verified").checked=true;
+size();filter(layout?[...index].reverse().find(s=>s.layout&&s.png.includes("zh-Hans-light-overview-322"))?.id:start);
+</script></body></html>

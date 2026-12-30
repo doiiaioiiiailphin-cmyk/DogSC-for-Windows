@@ -1,0 +1,221 @@
+// The Windows view supplies pointer events. Stock CanvasPreview evaluates geometry.
+import Foundation
+import RecorderCore
+
+private struct EditorCanvasHost {
+    struct Color {
+        let alpha:Double
+        static let clear=Color(alpha:0)
+        static let black=Color(alpha:1)
+        func opacity(_ n:Double)->Color { Color(alpha:alpha*n) }
+    }
+    enum EditorTheme { static let selectionTint=Color(alpha:1) }
+@CHROME@
+@CORNER@
+@TRANSFORMS@
+@SNAP@
+@ALIGNMENT@
+    struct Mask { let sourceRect:NormalizedOverlayRect }
+@MOSAIC@
+@HANDLE@
+@STICKER_TYPES@
+@STICKER_HANDLES@
+@SETTLED@
+    struct Change {let translation:CGSize}
+    struct PointerChange { let startLocation:CGPoint;let location:CGPoint }
+    struct HitScene {
+        struct Video { let id:Int;let layerIndex:Int;let hostsCamera:Bool }
+        struct Camera { let insetVideoID:Int?;let coveringVideoID:Int? }
+        let videos:[Video]
+        let animations:[Video]
+        let camera:Camera?
+        let cameraBeforeVisualOverlays:Bool
+        @CAMERA_HIT@
+    }
+    struct Scene {
+        let baseRect:CompositionRect
+        let finalRect:CompositionRect
+        let projectedQuad:ProjectedScreenQuad
+        let projectionRect:CompositionRect
+        let sourceCrop:NormalizedCrop
+        let projectionAnchor:NormalizedPoint
+    }
+    static func interactionTime(_ project:RecorderProject,_ id:UUID,_ current:Double)->Double? {
+        if let clip=project.timeline.zoomClips.first(where:{$0.id==id}), clip.origin == .manual, clip.target == .recording {
+            @ZOOM_TIME@
+        }
+        if let clip=project.timeline.screenMotionClips.first(where:{$0.id==id}) {
+            @TILT_TIME@
+        }
+        return nil
+    }
+
+    func run(_ mode:Int32, _ p:UnsafePointer<Double>, _ count:Int, _ out:UnsafeMutablePointer<Double>)->Int32 {
+        let canvasSize=CGSize(width:p[0],height:p[1])
+        func point(_ i:Int)->CGPoint { .init(x:p[i],y:p[i+1]) }
+        func normalized(_ i:Int)->NormalizedPoint { .init(x:p[i],y:p[i+1]) }
+        func corner(_ i:Int)->CompositionPoint { .init(x:p[i],y:p[i+1]) }
+        func box(_ i:Int)->CompositionRect {.init(x:p[i],y:p[i+1],width:p[i+2],height:p[i+3])}
+        func emit(_ i:Int,_ point:CGPoint){out[i]=point.x;out[i+1]=point.y}
+        func snap(_ s:(point:NormalizedPoint,guideX:Double?,guideY:Double?)){
+            out[0]=s.point.x;out[1]=s.point.y;out[2]=s.guideX ?? -1;out[3]=s.guideY ?? -1
+        }
+        let value=Change(translation:CGSize(width:p[2],height:p[3]))
+        switch mode {
+        case 0:
+            // Positions refer to the rendered screen, including its decoration.
+            let quad=ProjectedScreenQuad(topLeft:corner(12), topRight:corner(14),
+                        bottomRight:corner(16), bottomLeft:corner(18))
+            let scene=Scene(baseRect:box(4), finalRect:box(8), projectedQuad:quad, projectionRect:box(20),
+                sourceCrop:.init(x:p[24],y:p[25],width:p[26],height:p[27]),projectionAnchor:normalized(28))
+            let liveFocus=normalized(30)
+            @ANCHOR@
+            let pivot=CGPoint(x:rawX,y:rawY)
+            let handle=Self.rotationHandlePosition(quad,pivot:pivot,size:canvasSize)
+            @ZOOM@
+            emit(0,pivot);emit(2,handle);emit(4,anchorPoint);emit(6,focusPoint)
+            for (i,corner) in OverlayResizeCorner.allCases.enumerated(){
+                let grip=ScreenResizeGrip(quad:quad,corner:corner)
+                emit(8+4*i,grip.position(inside:p[32] != 0 ? canvasSize : nil))
+                out[10+4*i]=grip.axis.width;out[11+4*i]=grip.axis.height
+            }
+        case 1:
+            let origin=CanvasRotationOrigin(id:UUID(),rotationDegrees:p[8],center:point(4),handle:point(6))
+            out[0]=origin.degrees(for:value.translation)
+        case 2:
+            let origin=normalized(4)
+            let scale=p[6]
+            @ANCHOR_MOVE@
+            snap(snapped)
+        case 3:
+            let origin=(id:0,focus:normalized(4))
+            let crop=NormalizedCrop(width:p[8],height:p[9])
+            let scene=(baseRect:box(4),focus:origin.focus)
+            @ZOOM_MOVE@
+            snap(snapped)
+        case 4:
+            let direction=CGSize(width:p[4],height:p[5])
+            let reference=max(p[6],1)
+            let origin=p[7]
+            let isBase=p[8]>0
+            let isInsert=p[9]>0
+            @SCREEN_SIZE@
+            out[0]=min(max(scale,limits.lowerBound),limits.upperBound)
+        case 5:
+            let center=point(4)
+            let size=CGSize(width:p[6],height:p[7])
+            let rotation=p[8]*Double.pi/180
+            let geometry=stickerRotationHandleGeometry(center:center,size:size,rotation:rotation,canvasSize:canvasSize)
+            emit(0,geometry.handle)
+            for (i,corner) in OverlayResizeCorner.allCases.enumerated(){
+                emit(2+i*2,stickerHandlePoint(corner,center:center,size:size,rotation:rotation))
+            }
+        case 6:
+            let center=point(4)
+            let handle=point(6)
+            let origin=StickerResizeGestureOrigin(id:UUID(),width:p[8],center:center,handle:handle,
+                handleRadius:max(hypot(handle.x-center.x,handle.y-center.y),1))
+            @STICKER_SIZE@
+            out[0]=width
+        case 7:
+            guard p[4]>=0,p[4]<=4,let phase=CanvasObjectInteractionPhase(rawValue:Int(p[4])) else{return 0}
+            let chrome=CanvasObjectInteractionChrome(phase:phase)
+            out[0]=chrome.fillColor.alpha;out[1]=chrome.strokeColor.alpha;out[2]=chrome.lineWidth
+            out[3]=chrome.glowColor.alpha;out[4]=chrome.glowRadius
+        case 8:
+            let origin=normalized(4)
+            let xTravel=p[6],yTravel=p[7]
+            let proposed=NormalizedPoint(x:min(max(origin.x+p[2]/xTravel,0),1),
+                y:min(max(origin.y+p[3]/yTravel,0),1))
+            snap(CanvasSnapMath.snapped(proposed,anchorsX:[0.5],anchorsY:[0.5],
+                thresholdX:CanvasSnapMath.normalizedThreshold(along:xTravel),
+                thresholdY:CanvasSnapMath.normalizedThreshold(along:yTravel)))
+        case 9,10:
+            let quad=ProjectedScreenQuad(topLeft:corner(8),topRight:corner(10),bottomRight:corner(12),bottomLeft:corner(14))
+            let screen=Scene(baseRect:box(4),finalRect:box(4),projectedQuad:quad,projectionRect:box(16),
+                sourceCrop:.init(x:p[20],y:p[21],width:p[22],height:p[23]),projectionAnchor:.init(x:0.5,y:0.5))
+            let origin=NormalizedOverlayRect(x:p[24],y:p[25],width:p[26],height:p[27])
+            if mode==9 {
+                guard let mask=mosaicSelectionQuad(clip:.init(sourceRect:origin),screen:screen) else {return 0}
+                for (i,c) in [mask.topLeft,mask.topRight,mask.bottomRight,mask.bottomLeft].enumerated() {
+                    out[2*i]=c.x;out[2*i+1]=c.y
+                }
+                return 1
+            }
+            guard p[28] >= -1, p[28]<4 else {return 0}
+            let mosaicResizeCorner=p[28]<0 ? nil : OverlayResizeCorner.allCases[Int(p[28])]
+            func writeRect(_ s:(rect:NormalizedOverlayRect,guideX:Double?,guideY:Double?)) {
+                out[0]=s.rect.x;out[1]=s.rect.y;out[2]=s.rect.width;out[3]=s.rect.height
+                out[4]=s.guideX ?? -1;out[5]=s.guideY ?? -1
+            }
+            @MOSAIC_MOVE@
+        case 11:
+            var align=CanvasOverlayAlignment()
+            align.size=CGSize(width:p[6],height:p[7])
+            align.offset=normalized(8)
+            guard p[11]>=0,p[11]<=Double((count-12)/4) else { return 0 }
+            for i in 0..<Int(p[11]) {
+                let k=12+4*i
+                align.peers.append(CGRect(x:p[k],y:p[k+1],width:p[k+2],height:p[k+3]))
+            }
+            let rawPosition=NormalizedPoint(x:p[4]+p[2]/max(p[0],1),y:p[5]+p[3]/max(p[1],1))
+            let (position,x,y)=align.resolve(rawPosition,canvas:canvasSize,enabled:p[10]>0)
+            snap((position,x.guide,y.guide))
+            out[4]=x.position;out[5]=y.position
+            for (i,axis) in [x,y].enumerated() {
+                let n=6+i*4
+                out[n] = -1
+                if let gaps=axis.gaps {
+                    out[n]=gaps.before.lowerBound;out[n+1]=gaps.before.upperBound
+                    out[n+2]=gaps.after.lowerBound;out[n+3]=gaps.after.upperBound
+                }
+            }
+        case 12:
+            let size=canvasSize,origin=normalized(4)
+            let width=p[6],height=p[7],cameraStyle=CameraStyle(borderWidth:p[8])
+            let styleScale=p[9]
+            @CAMERA_MOVE@
+            snap(snapped)
+        case 13:
+            let origin=p[4],isCameraMotion=p[5]>0
+            let base=min(canvasSize.width,canvasSize.height)
+            @CAMERA_SIZE@
+            out[0] = @CAMERA_CLAMP@
+        case 14,15:
+            let center=point(4),original=p[8]
+            let value=PointerChange(startLocation:point(6),location:.init(x:p[6]+p[2],y:p[7]+p[3]))
+            if mode==14 {
+                @VIDEO_SIZE@
+                out[0]=width
+            } else {
+                @ANIMATION_SIZE@
+                out[0]=width
+            }
+        case 16:
+            let origin=NormalizedPoint(x:0,y:p[4])
+            @SUBTITLE@
+            out[0]=margin
+        case 17:
+            guard abs(p[6])<=1_000_000 else{return 0}
+            let host=HitScene.Video(id:1,layerIndex:Int(p[6]),hostsCamera:p[5]==2)
+            let entry=HitScene(videos:p[5]==1 ? [host] : [],animations:p[5]==2 ? [host] : [],
+               camera:.init(insetVideoID:p[5]==1 ? 1 : nil,coveringVideoID:nil),
+               cameraBeforeVisualOverlays:p[4]>0)
+            out[0]=entry.cameraHitLayer
+        default:return 0
+        }
+        return 1
+    }
+}
+
+func previewTime(_ project:RecorderProject,_ id:UUID,_ time:Double)->Double {
+    EditorCanvasHost.interactionTime(project,id,time) ?? time
+}
+
+@_cdecl("dogsc_canvas_geometry")
+public func canvasGeometry(_ mode:Int32,_ p:UnsafePointer<Double>?,_ count:Int,
+                           _ out:UnsafeMutablePointer<Double>?,_ capacity:Int)->Int32 {
+    guard let p,let out,count>=33,capacity>=24,(0..<count).allSatisfy({p[$0].isFinite}),
+          p[0]>0,p[1]>0 else{return 0}
+    return EditorCanvasHost().run(mode,p,count,out)
+}

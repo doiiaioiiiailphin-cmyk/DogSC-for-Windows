@@ -1,0 +1,351 @@
+import Foundation
+import RecorderCore
+
+// Source excerpts are inserted verbatim by tools/native_timeline.py. The
+// Windows host supplies a serialisable path and an in-memory drag transaction.
+private enum TimelineMarkHost {
+    final class CGMutablePath {
+        var values = [Double]()
+        func move(to p:CGPoint) { values += [0,Double(p.x),Double(p.y)] }
+        func addLine(to p:CGPoint) { values += [1,Double(p.x),Double(p.y)] }
+        func addCurve(to p:CGPoint,control1 a:CGPoint,control2 b:CGPoint) {
+            values += [3,Double(a.x),Double(a.y),Double(b.x),Double(b.y),Double(p.x),Double(p.y)]
+        }
+    }
+    typealias CGPath = CGMutablePath
+
+@TIMELINE_DIAGRAM@
+}
+
+@_cdecl("dogsc_timeline_mark")
+public func timelineMark(_ p:UnsafePointer<Double>?,_ count:Int,_ out:UnsafeMutablePointer<Double>?,_ capacity:Int)->Int {
+    guard let p,let out,count==8,capacity>=5,(0..<8).allSatisfy({p[$0].isFinite}),
+          p[0]>0,p[0]<1e9,p[1]>0,p[1]<8192,p[2]>=0,p[2]<1e9,p[5]>=0,p[5]<=2 else{return 0}
+    let clip=ZoomAnimationClip(startTime:0,endTime:p[2],
+                               paceMode:[ZoomPaceMode.hold,.slowPush,.pullBack][Int(p[5])],
+                               enterDuration:p[3],exitDuration:p[4])
+    let diagram=TimelineMarkHost.TimelineZoomDiagram(width:p[0],extended:p[6]>0,selected:p[7]>0)
+    let box=CGRect(x:0,y:0,width:min(470,p[0]),height:p[1])
+    let path=diagram.path(in:box,profile:TimelineMarkHost.TimelineZoomProfile(clip))
+    guard path.values.count+4<=capacity else{return 0}
+    out[0]=diagram.showLabel ? 1 : 0
+    out[1]=diagram.showIcon ? 1 : 0
+    out[2]=Double(diagram.inset)
+    out[3]=Double(diagram.labelWidth)
+    for (i,v) in path.values.enumerated(){out[4+i]=v}
+    return 4+path.values.count
+}
+
+@TIMELINE_ORDER@
+@TIMELINE_TYPES@
+@TIMELINE_TIMING@
+
+private func appLocalized(_ key:String)->String { key }
+
+private extension RecorderProject {
+@TIMELINE_RETIME@
+}
+
+private extension ProjectTimeline {
+@TIMELINE_REMOVE@
+}
+
+private final class NativeTimelineStore {
+    let project:RecorderProject
+    var previewProject:RecorderProject
+    init(_ source:RecorderProject){project=source;previewProject=source}
+    func updateTimelineInteraction(updatesTimeline:Bool,_ mutate:(inout RecorderProject)->Void){
+        mutate(&previewProject)
+    }
+}
+
+private struct TimelineDrag {
+    let editorStore:NativeTimelineStore
+    let liftedEffectID:UUID?=nil
+    var screenMotionTimelineClips:[EditorMotionTimelineClip] {
+        editorStore.project.timeline.screenMotionClips.map {
+            EditorMotionTimelineClip(id:$0.id,timing:$0.timing,track:.screen,groupID:$0.groupID)
+        }
+    }
+    var cameraMotionTimelineClips:[EditorMotionTimelineClip] {
+        editorStore.project.timeline.cameraMotionClips.map {
+            EditorMotionTimelineClip(id:$0.id,timing:$0.timing,track:.camera,groupID:$0.groupID,cameraTarget:$0.target)
+        }
+    }
+@TIMELINE_ZOOM@
+@TIMELINE_MOTION@
+
+    func apply(_ id:UUID,_ duration:Double,_ mode:EditorMotionTimelineEditMode,_ delta:Double)->Bool {
+        let project=editorStore.project
+        if let clip=project.zoomAnimations.first(where:{$0.id==id}) {
+            let next:ZoomAnimationClip
+            switch mode {
+            case .move:
+                next=EditorTimelineMath.moving(animation:clip,to:clip.startTime+delta,
+                     among:project.zoomAnimations,duration:duration,defaultExit:project.motion.defaultZoomTransitionDuration)
+            case .leading,.trailing:
+                next=EditorTimelineMath.resizing(animation:clip,
+                     proposedStart:mode == .leading ? clip.startTime+delta : nil,
+                     proposedEnd:mode == .trailing ? clip.endTime+delta : nil,
+                     among:project.zoomAnimations,duration:duration,defaultExit:project.motion.defaultZoomTransitionDuration)
+            }
+            previewZoomAnimation(next)
+            return true
+        }
+        guard let clip=persistedMotionClip(track:.screen,id:id) ?? persistedMotionClip(track:.camera,id:id),
+              let bounds=motionBounds(for:clip,duration:duration) else{return false}
+@TIMELINE_LINKED@
+        guard Set(partnerOrigins.map(\.id)).count==partnerOrigins.count else{return false}
+        let next=EditorMotionTimelinePresentation.adjustedTiming(original:clip.timing,mode:mode,delta:delta,
+                   bounds:bounds,timelineDuration:duration)
+        updateMotionTimingDraft(clip:clip,timing:next,partnerOrigins:partnerOrigins,timelineDuration:duration)
+        return true
+    }
+}
+
+private struct TimelineOutput:Encodable {
+    let zoomClips:[ZoomAnimationClip]
+    let screenMotionClips:[ScreenMotionClip]
+    let cameraMotionClips:[CameraMotionClip]
+}
+
+private struct TimelineCut {
+    let project: RecorderProject
+    let time: Double
+    let primarySourceDisplaySize: CGSize
+    let cameraSize: CGSize?
+    var editorStore:Self { self }
+    var mediaSession:Self { self }
+    var sceneEditingProject:RecorderProject {
+        var scene=project
+        if let style=project.timeline.recordingSegment(atOutputTime:time)?.sceneStyle {
+            scene.motion=style.motion
+            scene.canvas=style.canvas
+        }
+        return scene
+    }
+    func sourceID(at t:Double)->Int? { cameraSize == nil ? nil : 0 }
+    func cameraDisplaySize(for index:Int)->CGSize? { cameraSize }
+
+@TIMELINE_SPLIT_TIMING@
+
+    func splitZoom(_ id:UUID, result:inout ProjectTimeline?) {
+@TIMELINE_SPLIT_ZOOM@
+        result=timeline
+    }
+
+    func splitMotion(_ id:UUID,track:EditorMotionTimelineTrack,result:inout ProjectTimeline?) {
+        var timeline=project.timeline
+        switch track {
+@TIMELINE_SPLIT_SCREEN@
+@TIMELINE_SPLIT_CAMERA@
+        }
+        result=timeline
+    }
+}
+
+private func encodedTimeline(_ timeline:ProjectTimeline)->Data? {
+    try? JSONEncoder().encode(TimelineOutput(zoomClips:timeline.zoomClips,
+       screenMotionClips:timeline.screenMotionClips,cameraMotionClips:timeline.cameraMotionClips))
+}
+
+func runTimelineCut(_ project:RecorderProject,_ ids:Set<UUID>,_ removing:Bool,
+                    _ time:Double,_ sourceAspect:Double,_ cameraAspect:Double)->Data? {
+    var timeline=project.timeline
+    guard time.isFinite,sourceAspect.isFinite,cameraAspect.isFinite else{return nil}
+    if removing {
+        let zooms=Set(timeline.zoomClips.map(\.id)).intersection(ids)
+        let screens=Set(timeline.screenMotionClips.map(\.id)).intersection(ids)
+        let cameras=Set(timeline.cameraMotionClips.map(\.id)).intersection(ids)
+        do {
+            try timeline.removeMotionClips(zooms:zooms,screens:screens,cameras:cameras,
+                                          defaultReturn:project.motion.defaultZoomTransitionDuration)
+        } catch {return nil}
+        return encodedTimeline(timeline)
+    }
+    guard ids.count==1,let id=ids.first else{return nil}
+    let host=TimelineCut(project:project,time:time,
+       primarySourceDisplaySize:CGSize(width:max(0.01,sourceAspect),height:1),
+       cameraSize:cameraAspect>0 ? CGSize(width:cameraAspect,height:1) : nil)
+    var result:ProjectTimeline?
+    if timeline.zoomClips.contains(where:{$0.id==id}) {
+        host.splitZoom(id,result:&result)
+    } else {
+        let screen=timeline.screenMotionClips.contains(where:{$0.id==id})
+        host.splitMotion(id,track:screen ? .screen : .camera,result:&result)
+    }
+    return result.flatMap(encodedTimeline)
+}
+
+func runTimelineDrag(_ project:RecorderProject,_ id:UUID,_ duration:Double,_ mode:Int32,_ delta:Double)->Data? {
+    guard (0..<3).contains(mode),duration.isFinite,duration>0,delta.isFinite else{return nil}
+    let drag=TimelineDrag(editorStore:NativeTimelineStore(project))
+    let operation=[EditorMotionTimelineEditMode.move,.leading,.trailing][Int(mode)]
+    guard drag.apply(id,duration,operation,delta) else{return nil}
+    return encodedTimeline(drag.editorStore.previewProject.timeline)
+}
+
+// The bridge only accepts a source clock and RecorderCore's closed activity enum.
+// ProjectPointerTrack owns joining, trimming and overlap rules, including through
+// consecutive edits of the same recording at different playback rates.
+private struct KeyboardPlan:Decodable {
+    struct Activity:Decodable {
+        let time:Double
+        let activity:KeyboardActivity
+    }
+    struct Span:Decodable {
+        let id:UUID
+        let source:UUID
+        let start:Double
+        let duration:Double
+        let rate:Double
+        let events:[Activity]
+    }
+    let spans:[Span]
+    let edits:KeyboardHintEdits?
+
+    struct Output:Encodable {
+        let id:UUID
+        let timed:Bool
+        let activity:KeyboardActivity
+        let edit:KeyboardHintEdit
+        let start:Double
+        let end:Double
+        let limits:[Double]
+        let ticks:[Int]
+        init(_ clip:KeyboardHintClip) {
+            switch clip.id {
+            case .recorded(let marker):id=marker.segmentID;timed=false
+            case .timed(let part,_):id=part;timed=true
+            }
+            activity=clip.activity
+            edit=clip.edit
+            start=clip.startTime
+            end=clip.endTime
+            limits=[clip.limits.lowerBound,clip.limits.upperBound]
+            ticks=clip.markers.map{$0.id.tick}
+        }
+    }
+
+    func resolve() throws -> Data {
+        var ranges=[UUID:Double]()
+        var segments=[RecordingSegment]()
+        var events=[UUID:[PointerEventRecord]]()
+        for span in spans {
+            let segment=RecordingSegment(id:span.id,sourceStart:span.start,
+                sourceDuration:span.duration,playbackRate:span.rate,sourceID:span.source)
+            ranges[span.source]=max(ranges[span.source] ?? 0,segment.sourceEnd)
+            segments.append(segment)
+            events[span.source,default:[]].append(contentsOf:span.events.map {
+                PointerEventRecord(time:$0.time,location:NormalizedPoint(x:0.5,y:0.5),
+                                   kind:.move,keyboardActivity:$0.activity)
+            })
+        }
+        let map=try TimelineMap(sourceSequence:.edited(segments),sourceDurations:ranges)
+        let track=ProjectPointerTrack(timelineMap:map,eventsBySource:events)
+        let clips=track.keyboardClips(edits:edits)
+        return try JSONEncoder().encode(clips.map(Output.init))
+    }
+}
+
+@_cdecl("dogsc_keyboard_clips")
+public func keyboardClips(_ bytes:UnsafePointer<UInt8>?,_ count:Int,
+                          _ length:UnsafeMutablePointer<Int>)->UnsafeMutablePointer<UInt8>? {
+    guard let bytes,count>0,
+          let plan=try? JSONDecoder().decode(KeyboardPlan.self,from:Data(bytes:bytes,count:count)),
+          let data=try? plan.resolve() else{return nil}
+    let output=UnsafeMutablePointer<UInt8>.allocate(capacity:max(1,data.count))
+    length.pointee=data.count
+    data.copyBytes(to:output,count:data.count)
+    return output
+}
+
+// The bridge carries clocks and anonymous pointer samples only. All camera
+// timing, grouping, edge constraints and transition intent stay in RecorderCore.
+private struct AutomaticZoomPlan:Decodable {
+    struct Source:Decodable {
+        let id:UUID
+        let begin:Int
+        let end:Int
+        let offset:Double
+        let sourceStart:Double
+    }
+    struct Occurrence:Decodable {
+        let id:UUID
+        let source:UUID
+        let start:Double
+        let duration:Double
+        let rate:Double
+    }
+    let mode:String
+    let sources:[Source]
+    let spans:[Occurrence]
+    let scale:Double
+    let transition:Double
+    let anticipation:Double
+    let end:Double
+    let discardStop:Bool
+    let easing:ZoomEasingPreset
+
+    func resolve(_ samples:UnsafePointer<Double>,_ count:Int) throws -> Data? {
+        guard end > 0,scale > 0,transition >= 0,transition <= 5,count > 0 else{return nil}
+        var events=[UUID:[PointerEventRecord]]()
+        for source in sources {
+            guard source.begin >= 0,source.begin <= source.end,source.end <= count else{return nil}
+            var rows=[PointerEventRecord]()
+            rows.reserveCapacity(source.end-source.begin)
+            for i in source.begin..<source.end {
+                let p=samples+i*4
+                guard p[0].isFinite,p[1].isFinite,p[2].isFinite else{continue}
+                rows.append(PointerEventRecord(time:p[0],location:NormalizedPoint(x:p[1],y:p[2]),
+                    kind:p[3] == 1 ? .leftClick : (p[3] == 2 ? .rightClick : .move)))
+            }
+            events[source.id]=PointerTimelineAlignment.align(rows,startOffset:source.offset,
+                                                             sourceStartTime:source.sourceStart)
+        }
+        let result:[ZoomAnimationClip]
+        switch mode {
+        case "capture","clicks":
+            guard let source=sources.first,let input=events[source.id] else{return nil}
+            let clips:[ZoomAnimationClip]
+            if mode == "capture" {
+                // RecordingPointerFinalization.prepare, then AppModel validation.
+                clips=AutoZoomPlanner.makeAnimations(for:input,zoomScale:scale,easing:easing,
+                    transitionDuration:transition,discardLastClick:discardStop,anticipation:anticipation)
+            } else {
+                let clicks=input.map { PointerClick(time:$0.time,location:$0.location) }
+                clips=AutoZoomPlanner.makeAnimations(for:clicks,zoomScale:scale,enterDuration:transition,
+                    exitDuration:transition,easing:easing,anticipation:anticipation)
+            }
+            result=AutoZoomPlanner.clipped(clips,to:end)
+        case "timeline":
+            var durations=[UUID:Double]()
+            let segments=spans.map { item in
+                let segment=RecordingSegment(id:item.id,sourceStart:item.start,sourceDuration:item.duration,
+                                             playbackRate:item.rate,sourceID:item.source)
+                durations[item.source]=max(durations[item.source] ?? 0,segment.sourceEnd)
+                return segment
+            }
+            let map=try TimelineMap(sourceSequence:.edited(segments),sourceDurations:durations)
+            result=AutoZoomPlanner.makeAnimations(in:map,eventsBySource:events,zoomScale:scale,
+                                                   easing:easing,transitionDuration:transition)
+        default:return nil
+        }
+        return try JSONEncoder().encode(result)
+    }
+}
+
+@_cdecl("dogsc_auto_zoom")
+public func automaticZoom(_ bytes:UnsafePointer<UInt8>?,_ count:Int,
+                          _ samples:UnsafePointer<Double>?,_ sampleCount:Int,
+                          _ length:UnsafeMutablePointer<Int>)->UnsafeMutablePointer<UInt8>? {
+    length.pointee=0
+    guard let bytes,let samples,count>0,
+          let plan=try? JSONDecoder().decode(AutomaticZoomPlan.self,from:Data(bytes:bytes,count:count)),
+          let data=try? plan.resolve(samples,sampleCount) else{return nil}
+    let output=UnsafeMutablePointer<UInt8>.allocate(capacity:max(1,data.count))
+    length.pointee=data.count
+    data.copyBytes(to:output,count:data.count)
+    return output
+}
+

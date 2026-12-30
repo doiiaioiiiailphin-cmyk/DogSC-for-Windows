@@ -1,0 +1,265 @@
+// The same immutable image graph used by Opening.swift. The renderer and
+// paths are extracted from the pinned upstream Swift by tools/native_chrome.py.
+import Foundation
+import RecorderCore
+
+extension CIColor {
+    static let clear=CIColor(red:0,green:0,blue:0,alpha:0)
+    var values:[CGFloat] { [red,green,blue,alpha] }
+    init(_ hex:HexColor,alpha:CGFloat=1) {
+        let c=hex.components
+        self.init(red:c.red,green:c.green,blue:c.blue,alpha:alpha)
+    }
+}
+extension CGAffineTransform {
+    static let identity=Self(a:1,b:0,c:0,d:1,tx:0,ty:0)
+    init(translationX x:CGFloat,y:CGFloat) { self.init(a:1,b:0,c:0,d:1,tx:x,ty:y) }
+    init(scaleX x:CGFloat,y:CGFloat) { self.init(a:x,b:0,c:0,d:y,tx:0,ty:0) }
+}
+private extension CGRect {
+    func applying(_ t:CGAffineTransform) -> Self {
+        CGRect(x:t.a*minX+t.tx,y:t.d*minY+t.ty,width:t.a*width,height:t.d*height)
+    }
+}
+private struct ChromeScene {
+    let decoration:FrameScreenDecoration
+    let projectionRect:CompositionRect
+    let cornerRadius,borderWidth,borderOpacity:Double
+    let borderColor:HexColor
+}
+extension SharedFrameRenderer {
+@RECT@
+@LAYER@
+@HELPERS@
+@CAMERARECT@
+@RING@
+    fileprivate static func cameraCard(_ scene:FrameCameraScene,_ canvasRect:CGRect,
+                                       _ normalizedSource:CIImage,_ meta:UnsafeMutablePointer<Double>) -> CIImage {
+        let background=CIImage(color:.clear)
+@CAMERA@
+        // Shadow is rasterized on its own (possibly lower-resolution) grid.
+        var cameraLayer=background.cropped(to:borderOuterRect)
+        meta[4]=borderOuterRect.minX
+        meta[5]=canvasRect.height-borderOuterRect.maxY
+        meta[6]=borderOuterRect.width
+        meta[7]=borderOuterRect.height
+        meta[8]=underlayRadius+scene.borderWidth
+@BORDER@
+@FILL@
+        return cameraLayer
+    }
+    fileprivate static func card(_ scene:ChromeScene,_ canvasRect:CGRect,_ finalRect:CGRect) -> CIImage {
+        let transformed=CIImage(op:.source,inputs:[],extent:finalRect)
+@DECORATED@
+        return decoratedLayer()
+    }
+    fileprivate static func projectedCard(_ scene:ChromeScene,_ canvasRect:CGRect,_ finalRect:CGRect,
+                                          _ source:CGSize,_ radius:CGFloat) -> CIImage? {
+        guard finalRect.width>0,finalRect.height>0,source.width>0,source.height>0 else{return nil}
+        let sx=source.width/finalRect.width,sy=source.height/finalRect.height
+        let canvasToNative=CGAffineTransform(a:sx,b:0,c:0,d:sy,tx:-sx*finalRect.minX,ty:-sy*finalRect.minY)
+        let finalScale=1/min(sx,sy)
+        let contentCornerRadius=radius
+        let croppedSource=CIImage(op:.source,inputs:[],extent:CGRect(origin:.zero,size:source))
+@NATIVE@
+        let projectionRect=coreImageRect(from:scene.projectionRect,canvasHeight:canvasRect.height)
+        let projectionCornerRadius=scene.cornerRadius
+        let decoration=scene.decoration
+        let borderWidth=scene.borderWidth,borderColor=scene.borderColor,borderOpacity=scene.borderOpacity
+        if case .none = decoration {
+            guard borderWidth>0 else{return nativeClippedSource}
+            let width=borderWidth/finalScale
+            let outer=croppedSource.extent.insetBy(dx:-width,dy:-width)
+            let mask=roundedMask(rect:outer,radius:contentCornerRadius/finalScale+width)
+            let border=coloredLayer(color:CIColor(borderColor,alpha:borderOpacity),mask:mask,canvasRect:outer)
+            return nativeClippedSource.composited(over:border)
+        }
+        return unifiedCard(nativeSource:nativeClippedSource,canvasToNative:canvasToNative,projectionRect:projectionRect,
+                           decoration:decoration,projectionCornerRadius:projectionCornerRadius,borderWidth:borderWidth,
+                           borderColor:borderColor,borderOpacity:borderOpacity,canvasRect:canvasRect)
+    }
+    private static func unifiedCard(nativeSource:CIImage,canvasToNative:CGAffineTransform,projectionRect:CGRect,
+                                decoration:FrameScreenDecoration,projectionCornerRadius:Double,borderWidth:Double,
+                                borderColor:HexColor,borderOpacity:Double,canvasRect:CGRect) -> CIImage? {
+@PERSPECTIVE@
+        guard footprint.width>0,footprint.height>0 else{return nil}
+        return card.cropped(to:footprint)
+    }
+}
+
+@_cdecl("dogsc_camera_drag")
+public func dogscCameraDrag(_ i:UnsafePointer<Double>?,_ out:UnsafeMutablePointer<Double>?) -> Int32 {
+    guard let i,let out else{return 0}
+    for n in 0..<9 {if !i[n].isFinite{return 0}}
+    guard i[0]>0,i[1]>0,i[2]>0 else{return 0}
+    let width=i[0],height=i[1],sourceAspect=i[2]
+    let camera=CameraStyle(isMirrored:i[3] != 0,contentScale:i[4])
+    let origin=NormalizedPoint(x:i[5],y:i[6])
+    let translation=CGSize(width:i[7],height:i[8])
+@DRAG@
+    out[0]=nextPosition.x;out[1]=nextPosition.y
+    return 1
+}
+extension CIFilter {
+    final class Round {
+        var extent=CGRect.zero
+        var radius:Float=0
+        var color=CIColor.white
+        var outputImage:CIImage? {
+            CIImage(op:.circular,inputs:[],extent:extent,
+                parameters:[extent.minX,extent.minY,extent.width,extent.height,CGFloat(radius)])
+        }
+    }
+    static func roundedRectangleGenerator() -> Round { Round() }
+}
+
+@_cdecl("dogsc_shadow_scale")
+public func dogscShadowScale(_ r:Double,_ edge:Double) -> Double {
+        let radius=CGFloat(r),minEdge=CGFloat(edge)
+@SHADOW@
+        return Double(scale)
+}
+
+@_cdecl("dogsc_camera_card")
+public func dogscCameraCard(_ i:UnsafePointer<Double>?,_ metadata:UnsafeMutablePointer<Double>?,
+                             _ out:UnsafeMutablePointer<Double>?,_ count:Int) -> Int {
+    guard let i,let metadata,let out,count>=24 else{return 0}
+    for k in 0..<18 { if !i[k].isFinite { return 0 } }
+    guard i[2]>0,i[3]>0,i[4]>0,i[5]>0,i[15]>0,i[16]>0,i[17]>=0,i[17]<=16777215 else {return 0}
+    let rect=CompositionRect(x:i[0],y:i[1],width:i[2],height:i[3])
+    let focus=NormalizedPoint(x:i[8],y:i[9])
+    guard let layout=CameraContentFill.layout(sourceWidth:i[6],sourceHeight:i[7],target:rect,
+                                           focus:focus,contentScale:i[10]) else{return 0}
+    let scene=FrameCameraScene(rect:rect,contentFill:layout,cornerRadius:i[11],borderWidth:i[12],
+        borderColor:HexColor(rgb24:UInt32(i[17])),shadow:nil,opacity:1,isMirrored:i[13]>0,
+        usesCircularCorners:i[14]>0,sourceFocus:focus,contentScale:i[10])
+    let canvas=CGRect(x:0,y:0,width:i[15],height:i[16])
+    let source=CIImage(op:.camera,inputs:[],extent:CGRect(x:0,y:0,width:i[4],height:i[5]),parameters:[1,1,0,0])
+    let crop=layout.visibleSource
+    metadata[0]=crop.x;metadata[1]=crop.y;metadata[2]=crop.width;metadata[3]=crop.height
+    let image=SharedFrameRenderer.cameraCard(scene,canvas,source,metadata)
+    guard image.op == .over else{return 0}
+    return image.write(to:out,capacity:count,stride:24)
+}
+private enum ContinuousCornerMask {
+    static func mask(rect:CGRect,radius:CGFloat) -> CIImage {
+        guard rect.width>0,rect.height>0 else {return CIImage(color:.clear).cropped(to:rect)}
+        guard radius>0 else {return CIImage(color:.white).cropped(to:rect)}
+        return CIImage(op:.corner,inputs:[],extent:rect.insetBy(dx:-1,dy:-1).integral,
+                       parameters:[rect.minX,rect.minY,rect.width,rect.height,min(radius,min(rect.width,rect.height)/2)])
+    }
+}
+private enum NSFont { enum Weight:Int {case medium,semibold} }
+private struct ChromePath {
+    let roundedRect:CGRect
+    let cornerWidth,cornerHeight:CGFloat
+    let transform:CGAffineTransform?
+}
+// Pass the source's Core Graphics paths as path commands, in unit coordinates.
+private final class PathCommands {
+    var values=[Double]()
+    func append(_ op:Int,_ params:CGFloat...) {
+        values.append(Double(op))
+        values.append(contentsOf:params.map(Double.init))
+        values += [Double](repeating:0,count:7-params.count)
+    }
+    func setLineWidth(_ w:CGFloat) { append(1,w) }
+    func move(to p:CGPoint) { append(2,p.x,p.y) }
+    func addLine(to p:CGPoint) { append(3,p.x,p.y) }
+    func addPath(_ p:ChromePath) {
+        let r=p.roundedRect
+        append(4,r.minX,r.minY,r.width,r.height,p.cornerWidth,p.cornerHeight)
+    }
+    func addArc(center:CGPoint,radius:CGFloat,startAngle:CGFloat,endAngle:CGFloat,clockwise:Bool) {
+        append(5,center.x,center.y,radius,startAngle,endAngle,clockwise ? 1:0)
+    }
+    func addQuadCurve(to p:CGPoint,control c:CGPoint) { append(6,p.x,p.y,c.x,c.y) }
+    func strokePath() { append(7) }
+    func fillPath() { append(8) }
+}
+
+private enum SharedFrameChromeRenderer {
+    private typealias CGPath=ChromePath
+    static let textBounds=TaskLocal<CGSize>(wrappedValue:CGSize(width:1,height:1))
+    private static let codes:[Glyph]=[@GLYPHS@]
+    static func path(_ index:Int,_ context:PathCommands) -> Bool {
+        guard codes.indices.contains(index) else {return false}
+        let glyph=codes[index]
+        let pixels:CGFloat=1
+@DRAW@
+        return true
+    }
+
+@HEADER@
+        guard let ident=codes.firstIndex(of:glyph) else {return nil}
+        let side=ceil(pixels)+2
+        let image=CIImage(op:.glyph,inputs:[],extent:CGRect(x:-1,y:-1,width:side,height:side),
+                          parameters:[CGFloat(ident),pixels]+ciColor(color,alpha:alpha).values)
+@TEXT@
+        guard !text.isEmpty,fontSize>0 else {return nil}
+        return CIImage(op:.caption,inputs:[],extent:CGRect(origin:.zero,size:textBounds.get()),
+                       parameters:[fontSize,CGFloat(weight.rawValue)]+ciColor(color).values)
+    }
+
+@COLOR@
+        let points=[start.x,start.y,end.x,end.y]
+        return CIImage(op:.linear,inputs:[],extent:extent,parameters:points+startColor.values+endColor.values)
+    }
+
+@MASK@
+
+private struct WindowsChromeGeometry { let finalRect:CompositionRect }
+private func resolveChrome(_ style:ScreenFrameStyle,_ info:UnsafePointer<Double>,
+                           _ title:String, _ browserAddress:String) -> FrameScreenDecoration {
+    func rect(_ i:Int) -> CompositionRect {
+        CompositionRect(x:info[i],y:info[i+1],width:info[i+2],height:info[i+3])
+    }
+    let outerRect=rect(0),toolbarRect=rect(4)
+    let geometry=WindowsChromeGeometry(finalRect:rect(8))
+    let outerCornerRadius=info[12],contentCornerRadius=info[13]
+@KIND@
+@PALETTE@
+}
+
+@_cdecl("dogsc_chrome_path")
+public func dogscChromePath(_ index:Int32,_ out:UnsafeMutablePointer<Double>?,_ capacity:Int) -> Int {
+    let path=PathCommands()
+    guard let out,SharedFrameChromeRenderer.path(Int(index),path),capacity>=path.values.count else {return 0}
+    for (i,p) in path.values.enumerated(){out[i]=p}
+    return path.values.count/8
+}
+
+@_cdecl("dogsc_chrome")
+public func dogscChrome(_ styleName:UnsafePointer<CChar>?, _ title:UnsafePointer<CChar>?,
+                        _ address:UnsafePointer<CChar>?, _ info:UnsafePointer<Double>?,
+                        _ foreground:Int32, _ out:UnsafeMutablePointer<Double>?, _ capacity:Int) -> Int {
+    guard let styleName,let style=ScreenFrameStyle(rawValue:String(cString:styleName)),style != .none || foreground==2 || foreground==3,
+          let info,let out,capacity>=24,info[2]>0,info[3]>0,info[14]>0,info[15]>0 else {return 0}
+    let name=String((title.flatMap{String(validatingCString:$0)} ?? "").prefix(120))
+    let url=String((address.flatMap{String(validatingCString:$0)} ?? "").prefix(240))
+    let decoration:FrameScreenDecoration=style == .none ? .none : resolveChrome(style,info,name,url)
+    let canvas=CGRect(x:0,y:0,width:info[14],height:info[15])
+    return SharedFrameChromeRenderer.textBounds.withValue(CGSize(width:info[16],height:info[17])) {
+        if foreground==2 || foreground==3 {
+            guard info[20].isFinite,info[20]>=0,info[20]<=16777215 else {return 0}
+            let outer=CompositionRect(x:info[0],y:info[1],width:info[2],height:info[3])
+            let content=CGRect(x:info[8],y:canvas.height-info[9]-info[11],width:info[10],height:info[11])
+            let scene=ChromeScene(decoration:decoration,projectionRect:outer,cornerRadius:info[12],
+                        borderWidth:info[18],borderOpacity:info[19],borderColor:HexColor(rgb24:UInt32(info[20])))
+            if foreground==3 {
+                let size=CGSize(width:info[21],height:info[22])
+                guard let image=SharedFrameRenderer.projectedCard(scene,canvas,content,size,info[13]) else{return 0}
+                return image.write(to:out,capacity:capacity,stride:24)
+            }
+            let image=SharedFrameRenderer.card(scene,canvas,content)
+            return image.write(to:out,capacity:capacity,stride:24)
+        }
+        guard case let .chrome(model)=decoration else {return 0}
+        let bounds=SharedFrameRenderer.coreImageRect(from:model.outerRect,canvasHeight:canvas.height)
+        let layer=foreground==0
+            ? SharedFrameChromeRenderer.background(model,canvasRect:canvas,renderExtent:bounds)
+            : SharedFrameChromeRenderer.foreground(model,canvasRect:canvas,renderExtent:bounds)
+        guard let layer else {return -1}
+        return layer.write(to:out,capacity:capacity,stride:24)
+    }
+}

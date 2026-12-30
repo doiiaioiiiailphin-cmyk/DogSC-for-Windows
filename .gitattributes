@@ -1,0 +1,10 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.ttf binary
+*.gz binary
+*.zip binary
+*.zst binary
+*.dll binary
+windows/studio/glyphs.json -diff
+windows/recorder/opening/*.json -diff
