@@ -147,3 +147,5 @@ python -B -X utf8 bootstrap.py
 感谢 [神烦老狗](https://github.com/laogou717) 开源 [DogSC](https://github.com/laogou717/dogsc)。本仓库保留原作者的 [MIT 许可与版权声明](LICENSE)。应用内「请原作者喝杯咖啡」使用原作者的赞赏码。
 
 随附的 [Noto Sans SC](windows/fonts/OFL.txt)、[原版字体](https://github.com/laogou717/dogsc/blob/v0.4.3/Resources/Fonts/README.md)、[Swift 运行库](windows/native-core/Swift-LICENSE.txt) 和 [Zstandard](windows/recorder/opening/Zstandard-LICENSE.txt) 各自遵循相应许可。
+
+[Code signing policy](docs/code-signing.md) · [隐私说明](docs/privacy.md)
