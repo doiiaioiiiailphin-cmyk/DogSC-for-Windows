@@ -1,0 +1,92 @@
+[
+  {
+    "name": "app_status",
+    "description": "Check whether this DogSC installation is running and which project is active. Never starts the app or switches documents. An empty project awaits media_import.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    }
+  },
+  {
+    "name": "app_launch",
+    "description": "Launch or activate this copy of DogSC on user request. Optionally bring up the project library. Does not start recording or switch projects.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "showLibrary": {
+          "type": "boolean"
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "project_list",
+    "description": "List saved DogSC projects with titles, paths, folder and favorite status. Optional search filters by name. Use paths to disambiguate names for project_open. Does not switch documents.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "search": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "project_create",
+    "description": "Create and open a new saved project in DogSC. Launches this copy if needed. Supply ordered absolute local video/image paths to populate the main track, or omit paths to create an empty project. Defaults to adaptive canvas and 60 fps. Never replaces an existing file. Use only when the user wants a new project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": [
+            "adaptive",
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3"
+          ]
+        },
+        "frameRate": {
+          "type": "integer"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "title"
+      ]
+    }
+  },
+  {
+    "name": "project_open",
+    "description": "Open an existing .dogscproject or .silkyproject by absolute path, launching this copy of DogSC if needed. Only switch to the project requested by the user. Returns the actual opened path and whether initial media is needed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  }
+]

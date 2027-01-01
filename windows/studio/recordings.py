@@ -61,6 +61,12 @@ def resolve(root, name):
     raise FileNotFoundError("找不到引用的录制，请重新导入。")
 
 
+def recording_duration(seconds):
+    """RecordingSourcePresentation uses total minutes, even beyond an hour."""
+    length = max(0, int(seconds or 0))
+    return f"{length//60}:{length%60:02d}"
+
+
 def raw_sources(doc):
     """Keep crops, synchronization and source markers, discard authored edits."""
     from .timeline_markers import key as marker_id, raw_marker
@@ -175,6 +181,18 @@ def _hash(path, cancel):
             cancelled(cancel)
             digest.update(block)
     return digest.digest()
+
+
+def import_directory(editor):
+    """Imported Mac projects keep the original package read-only until Save As."""
+    if editor.origin:
+        root, name = editor.origin.parent, "media"
+    else:
+        root, name = editor.host.data, "imports"
+    folder = root / name
+    if folder.resolve().parent != root.resolve():
+        raise ValueError("素材目录重定向到了工程之外。")
+    return folder
 
 
 def prepare(project, previews, parent, copy=True, others=False, progress=lambda _:None, cancel=lambda:False):

@@ -18,14 +18,15 @@ from .label_metrics import WIDTHS
 from ui_fonts import ui_width
 import ui_motion
 from .paint import font, glyph, ink, portrait
-from .support import SUPPORT_TITLE, open_windows_source, show_support_sheet
+from .support import SUPPORT_TITLE, WINDOWS_SOURCE, open_windows_source, show_support_sheet
+from .update_download import Installer, Transfer
 from .widgets import (
     Action, AppearanceToggle, Segments, Surface, Switch, WINDOW, clear_layout, divider, group_heading, key_press,
     label, layout, measured_line, screen_for, set_name, text_line,
 )
 
 SOURCE = "https://github.com/laogou717/dogsc"
-RELEASES = "https://api.github.com/repos/laogou717/dogsc/releases/latest"
+RELEASES = WINDOWS_SOURCE.replace("https://github.com/", "https://api.github.com/repos/") + "/releases/latest"
 
 
 def _version(tag):
@@ -36,8 +37,9 @@ def _version(tag):
 
 
 class Updates(QObject):
-    """Query only release metadata. A user click opens the upstream release page."""
+    """One decision shared between settings, the editor rail and the update card."""
     changed = Signal()
+    reminder = "DogSC.update.reminder"
 
     def __init__(self, shell):
         super().__init__(shell)
@@ -47,6 +49,24 @@ class Updates(QObject):
         self.network = None
         self.status = ""
         self.tag = ""
+        self.asset = self.transfer = self.card = None
+        self.notes = ""
+        self.failure = ""
+        self.progress = 0.
+        self.foreground = False
+        self.can_install = lambda: not shell.is_busy()
+        self.installed = (QCoreApplication.applicationVersion() or "0.4.4") + "-" + str(
+            QCoreApplication.instance().property("buildNumber") or "")
+        try:
+            record = json.loads(self.settings.value(self.reminder, "null"))
+            if record and record["installed"] == self.installed and _version(record["tag"]) > _version(
+                    QCoreApplication.applicationVersion() or "0.4.4"):
+                self.tag = str(record["tag"])
+                self.status = "new"
+            elif record:
+                self.settings.remove(self.reminder)
+        except (KeyError, TypeError, ValueError):
+            self.settings.remove(self.reminder)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.automatic)
@@ -67,20 +87,63 @@ class Updates(QObject):
             return
         if self.shell.is_busy():
             self.timer.start(60000)
-        elif self.check is None:
+        elif self.check is None and self.status not in ("download", "waiting", "installing"):
             self.request()
+        else:
+            self.timer.start(60000)
+
+    def remember(self):
+        if self.tag and self.status == "new":
+            self.settings.setValue(self.reminder, json.dumps({"installed": self.installed, "tag": self.tag}))
+
+    def failure_message(self):
+        from studio.theme import tr
+        return tr(self.failure or "版本检查失败，请检查网络连接后重试")
+
+    def show_release(self):
+        if self.tag:
+            QDesktopServices.openUrl(QUrl(WINDOWS_SOURCE + "/releases/tag/" + self.tag))
+
+    def present(self):
+        from studio.update_card import UpdateCard
+        from shiboken6 import isValid
+        if self.card is None or not isValid(self.card):
+            self.card = UpdateCard(self)
+        self.card.show()
+        self.card.raise_()
+        self.card.activateWindow()
+
+    def resume(self):
+        if self.status in ("busy", "download", "waiting", "installing"):
+            return
+        if self.tag and not self.asset and self.status == "new":
+            self.request(foreground=True)
+        else:
+            self.present()
+
+    def cancel(self):
+        if self.transfer:
+            self.transfer.abort()
+        elif self.check is not None:
+            self.check.abort()
 
     def trigger(self):
-        if self.check is not None:
-            self.check.abort()
-        elif self.tag:
-            QDesktopServices.openUrl(QUrl(SOURCE + "/releases/tag/" + self.tag))
+        if self.check is not None or self.transfer:
+            self.cancel()
+        elif self.status in ("waiting", "installing") or self.asset and self.status == "new":
+            self.present()
+        elif self.tag and self.status == "new" and not self.settings.contains(self.reminder):
+            self.show_release()
         else:
-            self.request()
+            self.request(foreground=True)
 
-    def request(self):
+    def request(self, *, foreground=False):
         from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 
+        if self.check is not None or self.transfer or self.status in ("waiting", "installing"):
+            return
+        self.foreground = foreground
+        self.failure = ""
         if self.network is None:
             self.network = QNetworkAccessManager(self)
         request = QNetworkRequest(QUrl(RELEASES))
@@ -96,9 +159,10 @@ class Updates(QObject):
         from PySide6.QtNetwork import QNetworkReply
 
         reply, self.check = self.check, None
-        self.tag = ""
-        if reply.error() == QNetworkReply.NetworkError.OperationCanceledError:
-            self.status = ""
+        previous = self.tag
+        cancelled = reply.error() == QNetworkReply.NetworkError.OperationCanceledError
+        if cancelled:
+            self.status = "new" if self.tag else ""
         else:
             self.settings.setValue("updates/last", time.time())
             try:
@@ -110,12 +174,71 @@ class Updates(QObject):
         reply.deleteLater()
         self.plan()
         self.changed.emit()
+        if not cancelled and (self.foreground or (
+                self.status == "new" and self.asset and self.tag != previous and not self.shell.is_busy())):
+            self.present()
+        self.foreground = False
 
     def release(self, metadata):
+        self.failure=""
         tag = str(metadata["tag_name"]).strip()
-        newer = _version(tag) > _version(QCoreApplication.applicationVersion() or "0.4.3")
+        newer = _version(tag) > _version(QCoreApplication.applicationVersion() or "0.4.4")
         self.tag = tag if newer else ""
         self.status = "new" if newer else "current"
+        self.asset = Installer.find(tag, metadata.get("assets")) if newer else None
+        self.notes = str(metadata.get("body") or "")[:16000] if newer else ""
+        if not newer or not self.asset:
+            self.settings.remove(self.reminder)
+        else:
+            self.remember()
+
+    def download(self):
+        if self.status != "new" or not self.asset or self.transfer:
+            return
+        self.failure=""
+        try:
+            self.transfer = Transfer(self, Path(self.settings.fileName()).parent / "updates", self.asset)
+        except OSError as exc:
+            self.failure=str(exc)
+            self.status = "error"
+            self.changed.emit()
+            return
+        self.transfer.progress.connect(self.advance)
+        self.transfer.finished.connect(self.downloaded)
+        self.status, self.progress = "download", 0.
+        self.changed.emit()
+        self.transfer.start(self.network)
+
+    def advance(self, amount):
+        if int(amount*100) != int(self.progress*100):
+            self.progress = amount
+            self.changed.emit()
+
+    def downloaded(self, path, cancelled):
+        self.transfer = None
+        if not path:
+            self.failure="" if cancelled else "更新下载或校验失败"
+            self.status = "new" if cancelled else "error"
+            self.changed.emit()
+            return
+        self.status = "waiting"
+        self.changed.emit()
+        self.install_when_idle(path)
+
+    def install_when_idle(self, path):
+        if self.status != "waiting":
+            return
+        if not self.can_install():
+            QTimer.singleShot(500, self, lambda: self.install_when_idle(path))
+            return
+        self.status = "installing"
+        self.changed.emit()
+        if QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
+            self.shell.quit_app()
+        else:
+            self.failure="无法启动安装程序"
+            self.status = "error"
+            self.changed.emit()
 
 
 def start_updates(shell):
@@ -683,7 +806,7 @@ class Settings(Surface):
                 sub.addWidget(rule)
             btn = Action(c, t("关于", "About") if key=="about" else titles[key],
                          fn=lambda p=key: self.navigate(p), kind="quiet", height=26,
-                         padding=6, size=12, name="settings.section."+key)
+                         padding=6, size=12, name="settings.section."+key, tip=titles[key])
             btn.setFixedWidth(24 if key=="ai" else btn.sizeHint().width())
             sub.addWidget(btn)
         sub.addStretch()
@@ -697,6 +820,14 @@ class Settings(Surface):
     def _row(self, title, control, detail="", icon="", *, into=None, last=False):
         """SettingsLineLayout uses the label's natural width up to 204 pt."""
         overview = self.section == "overview"
+        # The overview's help text remains available in the compact layout,
+        # where SwiftUI omits the second line.
+        help_text = (detail or title) if overview else ""
+        if help_text:
+            control.setToolTip(help_text)
+            if isinstance(control, Segments):
+                for option in control.items.values():
+                    option.setToolTip(help_text)
         if self.compact and overview:
             detail = ""
         scrollbar = self.section in ("recording", "editor", "about", "ai")
@@ -715,6 +846,8 @@ class Settings(Surface):
         stack = full-control_width-gap < needed
         width = max(1,(full if stack else full-control_width-gap)-inset)
         copy = QWidget()
+        if help_text:
+            copy.setToolTip(help_text)
         text = layout(copy,spacing=3 if overview else 4)
         if sw > width:
             heading.setWordWrap(True)
@@ -791,9 +924,9 @@ class Settings(Surface):
         widget.setAccessibleName(title)
         return widget
 
-    def _switch(self, title, key, detail="", edit=False, *, last=False):
-        if edit:
-            default = self.shell.settings.value(key, True, type=bool)
+    def _switch(self, title, key, detail="", *, edit_default=None, last=False):
+        if edit_default is not None:
+            default = self.shell.settings.value(key, edit_default, type=bool)
             update = lambda value: self.shell.set_edit_pref(key, value)
         elif key == "ui/reduced_motion":
             default = self.c.reduced
@@ -802,6 +935,8 @@ class Settings(Surface):
             default = self.prefs.get(key)
             update = lambda value: self.shell.set_pref(key, value)
         widget = self._toggle(title,key,default,update)
+        if key == "pointer":
+            widget.setToolTip(detail)
         return self._row(title, widget, detail,last=last)
 
     def _segments(self, title, key, options, width=148, *, selected=None, changed=None, detail=""):
@@ -861,7 +996,7 @@ class Settings(Surface):
         brand = text_line("DogSC", self.c.title, 24 if about else 17, 600, 28 if about else 20)
         measured_line(brand,brand.height())
         lines.addWidget(brand)
-        version = QCoreApplication.applicationVersion() or "0.4.3"
+        version = QCoreApplication.applicationVersion() or "0.4.4"
         build = QCoreApplication.instance().property("buildNumber")
         if build:
             version = t(f"{version}（{build}）", f"{version} ({build})")
@@ -870,13 +1005,16 @@ class Settings(Surface):
         face = text.font()
         if about:
             face.setFeature(QFont.Tag.fromString("tnum"),1)
-        face.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing,.42 if about else -.06)
+        # AppKit exposes different advances for the regular and tabular
+        # versions of the same 12 pt build label.
+        standard = re.fullmatch(r"版本 \d\.\d\.\d（\d{2}）",text.text())
+        if not standard:
+            face.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing,.42 if about else -.06)
         text.setFont(face)
-        # AppKit applies optical spacing to the closing full-width bracket.
-        # Only remove its trailing whitespace, preserving selectable text.
-        if text.text().endswith("）"):
+        width = measured_line(text,15,width=92 if about else 86) if standard else None
+        if text.text().endswith("）") and width is None:
             metrics = text.fontMetrics()
-            text.setFixedWidth(max(metrics.horizontalAdvance(text.text())-(5 if about else 4),
+            text.setFixedWidth(max(metrics.horizontalAdvance(text.text()),
                                    metrics.tightBoundingRect(text.text()).right()+1))
         if about:
             text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -905,9 +1043,9 @@ class Settings(Surface):
                        detail=t("只影响预览，导出画质不变。", "Export quality stays the same."))
         self._switch(t("录完直接进入剪辑台", "Open editor after recording"), "open_editor")
         self._switch(t("时间线吸附", "Timeline snapping"), "edit/snap",
-                     t("拖动时吸附到播放头和片段边缘", "Snap to the playhead and clip edges while dragging"), edit=True)
+                     t("拖动时吸附到播放头和片段边缘", "Snap to the playhead and clip edges while dragging"), edit_default=True)
         self._switch(t("悬停扫视", "Skim on hover"), "edit/hover",
-                     t("鼠标经过片段时临时预览对应画面。", "Hover over a clip to preview its frames."), edit=True)
+                     t("鼠标经过片段时临时预览对应画面。", "Hover over a clip to preview its frames."), edit_default=False)
 
     def _choose_theme(self, mode, departure):
         # Theme refresh rebuilds the page synchronously. Only carry the live
@@ -992,7 +1130,7 @@ class Settings(Surface):
         path_face.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing,.46)
         path_button.setFont(path_face)
         path_button.elide = Qt.TextElideMode.ElideMiddle
-        path_button.setAccessibleName(self.t("在访达中打开","Open in Finder"))
+        path_button.setAccessibleName(self.t("在文件资源管理器中打开","Open in File Explorer"))
         path_button.color = self.c.body
         change = Action(self.c,self.t("更改", "Change"),fn=fn,kind="sheet",radius=8,
                         height=32,size=13,padding=12,name="settings."+key+".change")
@@ -1012,7 +1150,7 @@ class Settings(Surface):
                 title = self.prefs.get("microphone_name") or t("已选设备不可用","Device unavailable")
             fm = btn.fontMetrics()
             btn.setText(fm.elidedText(title,Qt.TextElideMode.ElideMiddle,200))
-            btn.setToolTip(title if btn.text()!=title else "")
+            btn.setToolTip(title)
             btn.setFixedWidth(width or ui_width(btn.font(),btn.text())+34)
             group = btn.parentWidget()
             if group is not None and getattr(group,"adjust_controls",False):
@@ -1020,7 +1158,7 @@ class Settings(Surface):
                 group.setFixedSize(group.layout().sizeHint())
 
         def clicked():
-            from ui_popups import DismissOnTrigger, prepare_menu
+            from ui_popups import DismissOnTrigger, menu_highlight, prepare_menu
             menu = prepare_menu(QMenu(self))
             DismissOnTrigger(menu,btn)
             # Match the original 24 pt menu rows. Device labels use the whole
@@ -1050,12 +1188,14 @@ class Settings(Surface):
                 face.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing,.20)
             menu.setFont(face)
             pad = "0px 12px 0px 9px" if key=="language" else "0px 16px"
+            selected_pad = "0px 7px 0px 4px" if key=="language" else "0px 11px"
             foreground = c.title if c.dark else "#252525"
             menu.setStyleSheet(
                 f"QMenu {{background:{c.page};color:{foreground};padding:5px 0px;border:0;border-radius:11px;}}"
                 f"QMenu::item {{padding:{pad};height:24px;border-radius:5px;}}"
                 "QMenu::indicator {left:7px;}"
-                f"QMenu::item:selected {{background:{c.accent};color:{c.inverse};}}"
+                f"QMenu::item:selected {{background:{menu_highlight(c.dark)};color:white;"
+                f"margin:0 5px;padding:{selected_pad};border-radius:7px;}}"
                 f"QMenu::separator {{height:1px; margin:5px 16px;background:{c.divider};}}")
             for value,title in btn.options.items():
                 if key=="cache-mode" and value==-1:
@@ -1232,7 +1372,7 @@ class Settings(Surface):
                     elif state == "update":
                         detail = t("连接信息过期了，点“更新”","The connection is out of date. Click Update.")
                     else:
-                        detail = t("连接后，在它里面就能直接编辑打开的项目","Once connected, it can edit the open project directly")
+                        detail = t("连接后可启动 DogSC、新建项目、导入素材和剪辑","Launch DogSC, create projects, import media and edit after connecting")
                 control.setToolTip(t("在它自己的用户配置里添加名为 dogsc 的 MCP 服务器，并安装 dogsc-editor 技能；使用时 DogSC 需要保持打开。",
                                      "Adds an MCP server named dogsc to its own user settings and installs the dogsc-editor skill. Keep DogSC open while using it."))
                 self._row(clients.TARGETS[key],control,detail,into=slot)
@@ -1372,7 +1512,7 @@ class Settings(Surface):
         supported = self.shell.can_filter_desktop()
         self._switch(t("隐藏桌面图标","Hide Desktop Icons"),"hide_desktop",
                      t("录制时自动隐藏","Hide automatically during recording")).require_support(supported)
-        self._switch(t("隐藏程序坞","Hide Dock"),"hide_taskbar",last=True).require_support(supported)
+        self._switch(t("隐藏任务栏","Hide Taskbar"),"hide_taskbar",last=True).require_support(supported)
 
     def _mics_loaded(self, button, devices, error):
         # Independent catalogue workers can return in either order after
@@ -1415,12 +1555,17 @@ class Settings(Surface):
         self._row(t("自动检查更新", "Automatically Check for Updates"), toggle)
         detail = {
             "busy": t("正在检查更新…", "Checking for updates…"),
+            "download": t("正在下载更新", "Downloading Update") + f" {self.updates.progress:.0%}",
+            "waiting": t("等待当前任务完成后自动更新", "Waiting for current tasks to finish"),
+            "installing": t("正在安装更新", "Installing Update"),
             "current": t("已是最新版本", "You’re up to date"),
             "new": t("发现新版本", "Update Available") + " " + self.updates.tag,
-            "error": t("版本检查失败，请检查网络连接后重试", "Couldn’t check for updates. Check your connection and try again."),
+            "error": self.updates.failure_message(),
         }.get(self.updates.status, "")
-        check = (t("查看更新", "View Update") if self.updates.tag else
-                 t("取消", "Cancel") if self.updates.check is not None else t("立即检查", "Check Now"))
+        check = (t("取消下载", "Cancel Download") if self.updates.transfer else
+                 t("取消", "Cancel") if self.updates.check is not None else
+                 t("查看更新", "View Update") if self.updates.tag and self.updates.status != "error" else
+                 t("立即检查", "Check Now"))
         inspect = Action(c, check, fn=self.updates.trigger,kind="sheet",height=32,
                          padding=12,radius=8,name="settings.check-updates")
         inspect.setFixedWidth(max(78,inspect.sizeHint().width()))
@@ -1432,7 +1577,7 @@ class Settings(Surface):
                  "guide":t("重新看一遍","View again")}
         for key, title, action, callback in (
             ("feedback", t("反馈问题", "Report a Problem"), t("打开", "Open"),
-             lambda: QDesktopServices.openUrl(QUrl(SOURCE + "/issues"))),
+             lambda: QDesktopServices.openUrl(QUrl(WINDOWS_SOURCE + "/issues"))),
             ("windows-source", t("Windows 版源代码", "Windows Source Code"), t("打开", "Open"),
              open_windows_source),
             ("source", t("源代码", "Source Code"), t("打开", "Open"),

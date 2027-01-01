@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -324,9 +325,26 @@ def _skill_files():
         if getattr(sys, "frozen", False)
         else Path(__file__).resolve().parents[2] / "dogsc"
     ) / "Resources/Agent"
-    return {
+    files = {
         ("SKILL.md" if name == _SKILLS[0] else name): (resources / name).read_bytes()
         for name in _SKILLS
+    }
+    guide = files["SKILL.md"].decode("utf8").replace("\r\n","\n")
+    start = guide.index("```sh\n", guide.index("<!-- external-client -->"))
+    end = guide.index("```", start+6) + 3
+    example = """```powershell
+$app = Get-ItemPropertyValue 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DogSC.Windows' -Name InstallLocation
+'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"app_status","arguments":{}}}' | & (Join-Path $app 'DogSC.exe') --mcp
+```"""
+    files["SKILL.md"] = (guide[:start]+example+guide[end:]).encode("utf8")
+    return files
+
+
+def _old_guide(data):
+    # Only upgrade byte-identical copies distributed by upstream.
+    return hashlib.sha256(data.replace(b"\r\n",b"\n")).hexdigest() in {
+        "60ac8a1b749ba15ff32cdc4570fdac1eec739c7f140613ae2135e30dc1b8460c",
+        "051cd46d2e70b253b68e3ed01f87dd13ae4cb9e757f318f11de1c4aacce3c305",
     }
 
 
@@ -338,8 +356,8 @@ def _skills(folder, connect):
         previous = path.read_bytes() if path.is_file() else None
         if connect:
             # User-edited skill files are preserved.
-            if previous is None:
-                _write(path, data, None)
+            if previous is None or name=="SKILL.md" and _old_guide(previous):
+                _write(path, data, previous)
         elif previous == data and not path.is_symlink():
             path.unlink()
     if not connect and folder.is_dir() and not any(folder.iterdir()):
@@ -354,10 +372,10 @@ def copy_config(data, instructions=False):
     skill = Path(data) / "skills/dogsc-editor"
     _skills(skill, True)
     return (
-        "请帮我配置 DogSC（丝滑录屏）的 MCP 编辑能力，之后即可直接剪辑我在 DogSC 中打开的项目：\n"
+        "请帮我配置 DogSC（丝滑录屏）的 MCP，方便我从这里启动应用、新建或打开项目、导入素材和剪辑。\n"
         f'1. 添加用户级 stdio MCP 服务器 "dogsc"，超时建议 900 秒。\n{config}\n'
         f"2. 如支持 Agent Skills，请将 {skill} 目录同步到你的技能目录（名称 dogsc-editor）；不支持可跳过，MCP 连接会自动提供核心指南。\n"
-        "3. 配置完成后调用 dogsc 的 project_summary 验证连接（需保持 DogSC 打开项目）。"
+        "3. 配置完成后调用 dogsc 的 app_status 验证连接，应用未运行时也可检查，无需新建测试项目。"
     )
 
 
@@ -402,7 +420,11 @@ def integration(target, data, connect=None, *, home=None):
             return "connect"
         if not isinstance(old, dict) or any(old.get(k) != v for k, v in entry.items()):
             return "update"
-        return "update" if folder and not (folder / "SKILL.md").is_file() else "remove"
+        if folder:
+            installed = folder / "SKILL.md"
+            if not installed.is_file() or _old_guide(installed.read_bytes()):
+                return "update"
+        return "remove"
     if connect:
         servers["dogsc"] = entry
     elif old is not None:

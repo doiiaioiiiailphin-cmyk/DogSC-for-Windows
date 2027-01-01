@@ -41,17 +41,27 @@ class ToolbarAction(QAbstractButton):
         b=getattr(self.win,"background_export",None)
         if b is None:
             return
-        from .export_preferences import summary
+        from .export_preferences import summary, _state
+        from .export_choices import preference_description
         enabled=(self.win.settings.value("cache/enabled",True,type=bool) and
                  self.win.settings.value("cache/background",True,type=bool))
         delivering=getattr(getattr(self.win,"_export_dialog",None),"task",None) is not None
         state="exporting" if delivering else b.state
+        project=getattr(getattr(self.win,"doc",None),"data",{})
+        details=preference_description(project,self.win.settings)
+        status=tr("已关闭，保留已有缓存") if not enabled else (
+            tr("正在导出") if delivering else _state("failed" if state=="short" else state,
+                                                b.progress,getattr(b,"rendering_frames",None)))
+        help_text=tr("导出偏好")+" · "+status+"\n"+details
+        if self.toolTip()!=help_text:
+            self.setToolTip(help_text)
+            self.setAccessibleDescription(status+" · "+details)
+            self.setAccessibleIdentifier("editor.export.preferences")
         sig=(state,enabled and b.ready,round(b.progress*1000),enabled)
         if sig!=self._signature:
             self._signature=sig
             title=summary(state,b.progress,enabled)
             self.setText(title)
-            self.setAccessibleDescription(title)
             self.update()
 
     def update_width(self,compact):
@@ -133,6 +143,65 @@ class ToolbarAction(QAbstractButton):
                 draw(p,key,target,ink.focus if ready else ink.body)
 
 
+class PersistenceBadge(QAbstractButton):
+    """EditorPersistenceIndicator. Successful writes and drafts take no space."""
+    _labels = {
+        "saved": "项目已自动保存", "editing": "正在编辑项目",
+        "saving": "正在保存项目", "failed": "查看自动保存失败原因",
+    }
+
+    def __init__(self, window):
+        super().__init__()
+        self.win = window
+        self.state = None
+        self.message = ""
+        self.setFont(font(11))
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.clicked.connect(self.show_reason)
+        self.refresh()
+
+    def refresh(self):
+        w = self.win
+        message = getattr(w, "_autosave_error", "")
+        state = ("failed" if message else "saving" if getattr(w, "_auto_job", None) is not None else
+                 "editing" if getattr(w.doc, "_gesture", None) is not None or getattr(w.doc, "dirty", False)
+                 else "saved")
+        if (state, message) == (self.state, self.message):
+            return
+        self.state, self.message = state, message
+        failed = state == "failed"
+        self.setAccessibleName(tr(self._labels[state]))
+        self.setAccessibleIdentifier("editor.persistence." + state)
+        self.setText(tr("保存失败") if failed else "")
+        self.setToolTip(tr("自动保存失败：%@；点击查看").replace("%@", message) if failed else "")
+        self.setEnabled(failed)
+        self.setCursor(Qt.CursorShape.PointingHandCursor if failed else Qt.CursorShape.ArrowCursor)
+        self.setFixedSize(29 + self.fontMetrics().horizontalAdvance(self.text()) if failed
+                          else 12 if state == "saving" else 0, 24)
+        self.update()
+
+    def show_reason(self):
+        if self.message:
+            from .dialogs import alerts
+            alerts(self.win, tr("保存失败"), tr("自动保存失败：%@").replace("%@", self.message))
+
+    def paintEvent(self, event):
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
+            if self.state == "saving":
+                p.setBrush(QColor(ink.mark))
+                p.drawEllipse(QRectF(3.5, 9.5, 5, 5))
+            elif self.state == "failed":
+                if self.underMouse() or self.isDown():
+                    p.setBrush(QColor(ink.down if self.isDown() else ink.hover))
+                    p.drawRoundedRect(QRectF(self.rect()), 9, 9)
+                glyph(p, "warning", QRectF(6, 6, 12, 12), ink.body)
+                p.setPen(QColor(ink.body))
+                p.drawText(QRectF(23, 0, self.width()-29, 24),
+                           Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.text())
+
+
 class TitleBar(QWidget):
     def __init__(self,window):
         super().__init__()
@@ -162,12 +231,13 @@ class TitleBar(QWidget):
         self.disclosure.setFixedHeight(28)
         title.addWidget(self.disclosure)
         self.pencil=tool("pencil","重命名项目",self.begin,28,15)
+        self.pencil.setAccessibleIdentifier("editor.project.pencil")
         title.addWidget(self.pencil)
         r.addLayout(title)
-        self.status=QWidget()
-        self.status.setFixedSize(0,24)
+        self.status=PersistenceBadge(window)
         r.addWidget(self.status)
-        self.folder=tool("folder","在访达中显示当前项目",lambda:window.invoke("folder"),30,17)
+        self.folder=tool("folder","在文件资源管理器中显示当前项目",lambda:window.invoke("folder"),30,17)
+        self.folder.setAccessibleIdentifier("editor.project.reveal")
         r.addWidget(self.folder)
         r.addStretch(1)
         self.reveal=tool("sidebarRight","显示检查器",lambda:window.inspector_visible(True),30,16)
@@ -179,7 +249,8 @@ class TitleBar(QWidget):
         r.addWidget(self.theme)
         self.delete=tool("trash","删除当前项目…",window.delete_project,30,16)
         r.addWidget(self.delete)
-        r.addWidget(tool("settings","设置",lambda:window.invoke("settings"),30,16))
+        self.settings_button=tool("settings","设置",lambda:window.invoke("settings"),30,16)
+        r.addWidget(self.settings_button)
         sep=line(True)
         sep.setFixedHeight(16)
         r.addSpacing(6)
@@ -205,9 +276,11 @@ class TitleBar(QWidget):
         limit=145 if compact else 240
         title=self.win.doc.data["title"]
         text=self.name.fontMetrics().elidedText(title,Qt.TextElideMode.ElideMiddle,limit-16)
-        self.name.setText(text)
+        self.name.setText(text.replace("&","&&"))
         self.name.setFixedWidth(min(limit,self.name.fontMetrics().horizontalAdvance(text)+19))
-        self.name.setToolTip(title)
+        self.name.setToolTip(tr("点击重命名项目"))
+        self.name.setAccessibleName(title)
+        self.status.refresh()
         enabled=bool((self.win.origin or self.win.source) and self.edit.isHidden())
         self.folder.setEnabled(enabled)
         self.delete.setEnabled(enabled and self.win.can_delete_project())
@@ -231,6 +304,7 @@ class TitleBar(QWidget):
         self.edit.selectAll()
         symbol(self.pencil,"check",ink.focus)
         self.pencil.setToolTip(tr("完成"))
+        self.pencil.setAccessibleName(tr("完成"))
         self.refresh()
 
     def commit(self,cancel=False):
@@ -240,6 +314,7 @@ class TitleBar(QWidget):
         self.name.show()
         symbol(self.pencil,"pencil")
         self.pencil.setToolTip(tr("重命名项目"))
+        self.pencil.setAccessibleName(tr("重命名项目"))
         value=self.edit.text().strip()
         if not cancel and value and self.win.doc.data["title"]!=value:
             with self.win.doc.edit("重命名"):

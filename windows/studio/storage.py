@@ -150,8 +150,13 @@ def load(path):
     # Old Windows builds persisted the editor's lane switches. Both belong
     # to the open editing session (EditorTimelineInteractionState / EditorView).
     doc.update(locks=[],hidden=[])
-    if not doc["clips"]:
+    if not doc["clips"] and not (
+        data.get("awaitingFirstImport") is True and doc.get("awaiting_first_import") is True
+        and data.get("media") is None and not doc["effects"] and not doc.get("assets")
+    ):
         raise ValueError("工程缺少主画面。")
+    if doc["clips"]:
+        doc.pop("awaiting_first_import", None)
     if not (
         1 <= number(doc["fps"]) <= 480
         and 0 < number(doc["width"]) <= 32768
@@ -174,7 +179,7 @@ def _package(doc, *, folder, staged, cancel, linked):
     from formats import build_mac
 
     return build_mac(doc, folder=folder, staged=staged, cancel=cancel, **({"linked":linked} if linked else {})) | dict(
-        dogscWindows=1, upstream="0.4.3", title=doc["title"], edit=doc | dict(locks=[],hidden=[])
+        dogscWindows=1, upstream="0.4.4", title=doc["title"], edit=doc | dict(locks=[],hidden=[])
     )
 
 
@@ -223,6 +228,9 @@ def save(doc, folder, *, create=False, cancel=lambda: False, progress=lambda x: 
     pending_links = []
     linked = {}
     try:
+        if create:
+            for name in ("media", "events", "recovery"):
+                (target / name).mkdir(exist_ok=True)
         for src in mapping:
             if cancel():
                 raise InterruptedError("已取消保存。")

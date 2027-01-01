@@ -119,6 +119,8 @@ class Workspace:
         for splitter in (self.split,self.stack):
             for n in range(1,splitter.count()):
                 splitter.handle(n).installEventFilter(self)
+                splitter.handle(n).setToolTip(tr("拖动调整宽度，双击恢复默认" if splitter is self.split
+                                                  else "拖动调整时间线高度，双击恢复自动"))
         self.layout_ready=True
         self.reflow()
 

@@ -234,6 +234,7 @@ class Tile(QAbstractButton):
         self.setCheckable(True)
         self.setChecked(chosen)
         self.setAccessibleName(tr(title))
+        self.setToolTip(tr(title))
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.clicked.connect(lambda:on_click(key))
@@ -253,6 +254,7 @@ class Tile(QAbstractButton):
         r=QRectF(self.rect())
         with QPainter(self) as p:
             p.setRenderHints(QPainter.RenderHint.Antialiasing|QPainter.RenderHint.SmoothPixmapTransform)
+            if not self.isEnabled():p.setOpacity(.44)
             fill=QColor(ink.action if self.chosen else ink.title)
             fill.setAlphaF(.10 if self.chosen else .035)
             p.fillPath(shaped(r,11),fill)
@@ -331,8 +333,10 @@ class Swatch(QAbstractButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         if arrow:self.setFixedSize(28,30)
         else:
+            from .button_surfaces import install
             side=28 if custom else 25
             self.setFixedSize(side,side)
+            install(self,"toolbarWide",radius=10)
 
     def paintEvent(self,event):
         with QPainter(self) as p:
@@ -351,7 +355,8 @@ class Swatch(QAbstractButton):
                 if not self.value:icon("plus",10).paint(p,self.rect())
                 return
             p.setBrush(QColor(self.value))
-            p.setPen(QPen(QColor(128,128,128,84 if self.arrow else 32),1 if self.arrow else .5))
+            from .editor_tools import chrome
+            p.setPen(QPen(QColor(128,128,128,84) if self.arrow else chrome(.12),1 if self.arrow else .5))
             r=9.5 if self.arrow else 8.75
             p.drawEllipse(center,r,r)
             if self.isChecked():

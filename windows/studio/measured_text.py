@@ -24,7 +24,7 @@ def measured_line(value,size,mono=False,weight=400):
     advance=source["mono"].get(sid) if mono else None
     if advance and all(ord(c)<128 or c in "°×−—" for c in value):
         width=advance*len(value)
-    elif size==11 and " – " in value:
+    elif size in (11,11.5) and " – " in value:
         width=data()["rangeWidths"].get(re.sub(r"\d","#",value))
     else:
         width=source.get("weights",{}).get(f"{sid}|{int(weight)}|{value}")
@@ -104,7 +104,7 @@ class TextBlock(QLabel):
         layout.beginLayout()
         i=0
         while (line:=layout.createLine()).isValid():
-            line.setLineWidth(self.width()*scale)
+            line.setLineWidth(self.contentsRect().width()*scale)
             top=(i+.5)*self.line_height*scale-line.height()/2
             line.setPosition(QPointF(0,top))
             i+=1

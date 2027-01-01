@@ -99,7 +99,11 @@ class ExportUITests(unittest.TestCase):
         self.assertTrue(until(lambda: len(draft.strip.images) == 6))
         self.assertFalse(w.findChildren(_SheetBackdrop))
         self.assertEqual(draft.width(), 354)
+        self.assertEqual(draft.boxes["codec"].toolTip(),"兼容好")
         draft.boxes["codec"].setCurrentIndex(1)
+        self.assertEqual(draft.boxes["codec"].toolTip(),"更省空间")
+        self.assertEqual(draft.captions["quality"].toolTip(),"兼顾画质和文件大小")
+        self.assertIn("接通电源后",draft.enabled.toolTip())
         self.assertFalse(w.doc.dirty)
         QApplication.processEvents()
         # EditorExportPreferencesPanel.actions embeds an EditorToggle(title:).

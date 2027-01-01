@@ -256,7 +256,7 @@ class LibraryPages(unittest.TestCase):
             self.assertFalse(b.isEnabled())
             s.slide.pause()
             s.slide.setCurrentTime(37)
-            self.assertAlmostEqual(s.presented().x(), 2 + 128 * ui_motion.value("panel", 0.037))
+            self.assertAlmostEqual(s.presented().x(), 2 + 128 * ui_motion.value("snappy", 0.037))
             f.scope.pause()
             f.scope.setCurrentTime(61)
             self.assertAlmostEqual(b.visibility, 1 - ui_motion.value("page", 0.061))
@@ -300,7 +300,7 @@ class LibraryPages(unittest.TestCase):
             switch = shelf.layout_choice
             switch.slide.pause()
             switch.slide.setCurrentTime(46)
-            self.assertAlmostEqual(switch.presented().x(), 26 * ui_motion.value("panel", 0.046))
+            self.assertAlmostEqual(switch.presented().x(), 26 * ui_motion.value("snappy", 0.046))
             shelf.layout_buttons[True].click()
             self.assertTrue(slider.isVisible())
             self.assertEqual(slider._precise, 88.125)

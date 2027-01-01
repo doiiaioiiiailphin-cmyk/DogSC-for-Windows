@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QLineEdit,
-    QMessageBox,
     QSpinBox,
     QTabWidget,
 )
@@ -166,7 +165,8 @@ class Preferences(QDialog):
             elif error:
                 error(value)
             else:
-                QMessageBox.warning(self._parent(), self.windowTitle(), str(value))
+                from .app_dialog import warning
+                warning(self._parent(), self.windowTitle(), str(value))
 
         self._jobs[key] = Job(
             lambda p, cancel: fn() if not cancel() else None,
@@ -266,7 +266,8 @@ class Preferences(QDialog):
                 if self._embedded and self.shell.settings_dialog:
                     self._parent().set_location_error(message)
                 else:
-                    QMessageBox.warning(self, self.windowTitle(), message)
+                    from .app_dialog import warning
+                    warning(self, self.windowTitle(), message)
                 return
             if self._embedded and self.shell.settings_dialog:
                 self._parent().set_location_error("")
@@ -684,7 +685,10 @@ class Preferences(QDialog):
                 start.setEnabled("account." + key not in self._jobs)
                 start.setToolTip(program)
                 upgrade = self.upgrades[key]
-                upgrade.setVisible(not program or bool(newer) or key == "agy")
+                check_agy=(key=="agy" and bool(program) and not newer
+                           and program!=getattr(self,"_verified_agy",None))
+                upgrade.setVisible(not program or bool(newer) or check_agy)
+                upgrade.setToolTip(tr("在应用内运行 agy update，有新版本时自动更新") if check_agy else "")
                 upgrade.setEnabled("install." + key not in self._jobs)
                 if not program:
                     update = tr(
@@ -719,7 +723,8 @@ class Preferences(QDialog):
             try:
                 clients.sign_in(program, key)
             except (OSError, ValueError) as ex:
-                QMessageBox.warning(self._parent(), clients.PROVIDERS[key], str(ex))
+                from .app_dialog import warning
+                warning(self._parent(), clients.PROVIDERS[key], str(ex))
             else:
                 self._account_state[key, program] = "signing_in"
                 self._refresh_clients()
@@ -745,7 +750,8 @@ class Preferences(QDialog):
 
     def _client_error(self, error):
         self._refresh_clients()
-        QMessageBox.warning(
+        from .app_dialog import warning
+        warning(
             self._parent(), _title("本机助手", "Assistants on this PC"), str(error)
         )
 
@@ -758,6 +764,8 @@ class Preferences(QDialog):
             return
 
         def ready(version):
+            if key=="agy":
+                self._verified_agy=program
             self._versions[key, self._program(key)] = version, ""
             self._refresh_clients()
 
@@ -793,7 +801,8 @@ class Preferences(QDialog):
             self._integration_errors.clear()
             self._refresh_clients()
             if errors:
-                QMessageBox.warning(
+                from .app_dialog import warning
+                warning(
                     self._parent(), tr("检查更新"), tr("版本检查失败，请检查网络连接后重试")
                 )
 

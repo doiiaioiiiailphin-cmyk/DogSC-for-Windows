@@ -212,6 +212,41 @@ class TestSegmentPanel(unittest.TestCase):
         choose(0)
         self.assertEqual(ui.values["frame"],"none")
 
+    def test_frame_metadata_preview_cancel_commit_and_undo(self):
+        from studio.inspector_cards import frame_defaults
+        ui=self.ui
+        ui.show_page("mockup")
+        for style,key,help_text in (("browser","frame_address","修改浏览器地址"),
+                                    ("mac","frame_title","修改窗口标题")):
+            ui._set_scene(frame_defaults(style),"样机")
+            QTest.qWait(60)
+            original=ui.values[key]
+            count=len(ui.doc.undo_stack)
+            field=ui.inputs[key]
+            self.assertEqual(field.toolTip(),help_text)
+            self.assertEqual(field.height(),30)
+            field.setFocus()
+            field.selectAll()
+            QTest.keyClicks(field,"test.example")
+            self.assertEqual(ui.values[key],"test.example")
+            self.assertEqual(len(ui.doc.undo_stack),count)
+            QTest.keyClick(field,Qt.Key_Escape)
+            QTest.qWait(60)
+            self.assertEqual(ui.inputs[key].text(),original)
+            self.assertEqual(ui.values[key],original)
+            self.assertEqual(len(ui.doc.undo_stack),count)
+            field=ui.inputs[key]
+            field.setFocus()
+            field.selectAll()
+            QTest.keyClicks(field,"  DogSC Test  ")
+            QTest.keyClick(field,Qt.Key_Return)
+            self.assertFalse(field.hasFocus())
+            self.assertEqual(ui.values[key],"DogSC Test")
+            self.assertEqual(len(ui.doc.undo_stack),count+1)
+            ui.doc.undo()
+            QTest.qWait(80)
+            self.assertEqual(ui.values[key],original)
+
     def test_window_icon_selection_remove_and_portable_save(self):
         from PySide6.QtGui import QImage
         from PySide6.QtWidgets import QToolButton
@@ -292,9 +327,12 @@ class TestSegmentPanel(unittest.TestCase):
             self.assertEqual(tabs.presented(True).x(),end)
 
     def test_source_crop_and_delete_undo(self):
-        with patch.object(self.w.library,"reveal") as called:
-            self.click("clip_source")
-            called.assert_called_once_with(self.clips[0]["path"])
+        self.click("clip_source")
+        shelf=self.w.library.shelf
+        self.assertEqual(self.w.library.section,"media")
+        self.assertFalse(shelf.shared)
+        self.assertEqual(shelf.type_filter,"recording")
+        self.assertEqual(shelf.targets(),[self.clips[0]["path"]])
         with patch.object(self.w.monitor,"start_crop") as called:
             self.click("clip_crop")
             called.assert_called_once()
@@ -302,6 +340,37 @@ class TestSegmentPanel(unittest.TestCase):
         self.assertEqual(len(self.d.data["clips"]),2)
         self.d.undo()
         self.assertEqual(self.d.data,self.base)
+
+    def test_scene_scope_header_and_restore(self):
+        ui = self.ui
+        self.clips[0]["style"].update(frame="browserDark", frame_inner=7, radius=24)
+        ui.back.click()
+        QTest.qWait(30)
+        self.assertEqual(ui.page, "home")
+        self.assertEqual(ui.home_rows["mockup"].accessibleDescription(), "浏览器")
+        self.assertIn("圆角 7", ui.home_rows["layout"].accessibleDescription())
+        scope = ui.scope_button
+        self.assertEqual(scope.text(), "独立外观")
+        self.assertEqual(scope.accessibleName(), "片段外观")
+        self.assertEqual(scope.toolTip(), "已覆盖此段的画面外观 · 调整仅作用于这一段")
+        self.assertEqual(scope.parentWidget().toolTip(), scope.toolTip())
+        self.assertEqual(scope.size().toTuple(), (73, 26))
+        QTest.keyClick(scope, Qt.Key_Return)
+        popup = app.activePopupWidget()
+        self.assertIsNotNone(popup)
+        self.assertEqual(popup.content.size().toTuple(), (246, 169))
+        self.assertEqual([r.text() for r in popup.content.rows], ["恢复继承", "全片 · 3 段"])
+        QTest.mouseClick(popup.content.rows[0], Qt.LeftButton)
+        QTest.qWait(30)
+        self.assertFalse(visual_style(self.clips[0]))
+        self.assertEqual(ui.scope_button.text(), "继承全片")
+        self.assertEqual(ui.scope_button.toolTip(), "继承全片画面外观 · 调整仅作用于这一段")
+        QTest.keyClick(ui.scope_button, Qt.Key_Down)
+        popup = app.activePopupWidget()
+        self.assertIsNotNone(popup)
+        self.assertEqual(popup.content.size().toTuple(), (246, 141))
+        self.assertEqual([r.text() for r in popup.content.rows], ["全片 · 3 段"])
+        popup.close()
 
     def test_appearance_return_and_switch_clip(self):
         ui=self.ui

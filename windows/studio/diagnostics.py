@@ -34,13 +34,13 @@ def verify(native=False):
         import numpy as np
         import cv2
         from app import QApplication, Host, VERSION, UPSTREAM, jobs
-        from PySide6.QtWidgets import QMessageBox
+        from . import app_dialog
         from PySide6.QtCore import QEventLoop, QTimer
         from . import storage
         from .document import project_for_render
         import capture
         from engine import export_video
-        from .mcp_server import protocol
+        from .mcp_server import APPLICATION, CATALOG, protocol
         from .assistant import simulate
 
         app = QApplication.instance() or QApplication([])
@@ -55,7 +55,7 @@ def verify(native=False):
         def alert(parent, title, message, *a, **k):
             raise AssertionError(f"{title}: {message}")
 
-        QMessageBox.warning = alert
+        app_dialog.warning = alert
         workspace = tempfile.TemporaryDirectory()
         folder = Path(workspace.name)
         if native:
@@ -109,7 +109,11 @@ def verify(native=False):
         e.grab()
         check(len(e.doc.data["effects"]) == 2, "timeline")
         check(simulate(e.doc, [{"op": "add", "type": "marker", "start": 0.6}]).data["markers"], "local edits")
-        check(len(protocol({"id": 1, "method": "tools/list"}, folder)["result"]["tools"]) == 39, "MCP")
+        for private in (False, True):
+            tools = protocol({"id": 1, "method": "tools/list"}, folder, private=private)["result"]["tools"]
+            expected = set(CATALOG) if private else set(CATALOG) | set(APPLICATION)
+            check(len(tools) == len(expected) and {t["name"] for t in tools} == expected,
+                  "MCP internal" if private else "MCP")
         if os.environ.get("DOGSC_TEST_BRIDGE")=="1":
             check(test_bridge(host),"MCP subprocess and open project")
         if os.environ.get("DOGSC_TEST_SPEECH")=="1":

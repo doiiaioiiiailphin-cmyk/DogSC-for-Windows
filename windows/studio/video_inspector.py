@@ -10,11 +10,10 @@ from engine.video_layout import aspect,corner,framing_axes,geometry,mode
 from engine.style import resolved_style
 from .camera_inspector import _row_button
 from .document import clip_at,finish
-from .mask_framing import FramingPad
-from .overlay_controls import section,setup
-from .overlays import pair,position
+from .mask_framing import FramingPad,framing_controls
+from .overlay_controls import position,section,setup
 from .sticker_creation import layer_for
-from .theme import ink,label,row,tool,tr
+from .theme import ink,label,row,tr
 
 
 ORDER_KEY="editor.video.last-camera-above"
@@ -95,14 +94,8 @@ def _framing(ui,item,ratio,on_scale):
     # Swift's pad contains its own 9pt internal gap. The surrounding
     # inspector form already contributes 8pt between consecutive rows.
     ui.form.addSpacing(1)
-    layout=row(gap=8)
-    layout.addWidget(pair(ui,*[(k,name,"蒙版取景 "+name,item.get(k,.5),0.,100.,100.,"%",0)
-                               for k,name in zip(focus,("X","Y"))],axis),1)
-    reset=tool("scope","重置蒙版内取景",lambda:change(.5,.5,1.),32,18)
-    reset.setFixedHeight(30)
-    layout.addWidget(reset)
+    reset=framing_controls(ui,pad,axis,change)
     ui.inputs["video_framing_reset"]=reset
-    ui.form.addLayout(layout)
     update_reset()
     on_scale.extend((update_reset,pad.update))
 
@@ -177,7 +170,7 @@ def video_controls(ui):
         actions.addWidget(button,1)
         ui.inputs[key]=button
     ui.form.addLayout(actions)
-    position(ui,"画布位置")
+    position(ui,"画布位置",edges=True)
     ui.slider("大小","w",10,150,1.,"%",100,fn=lambda width:update("大小",width=width))
 
     section(ui,"蒙版","shape")

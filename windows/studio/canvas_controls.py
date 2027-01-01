@@ -134,6 +134,9 @@ class CanvasControls:
             selected = self.doc.selected()
             if all(e.get("type")=="subtitle" for e in selected):
                 return next((e for e in selected if e["start"]<=self.doc.position<finish(e)),None)
+            focus = self.doc.selection_focus(selected)
+            if focus and self._group_overlay(focus):
+                return focus
         if len(self.doc.selection)!=1:
             return None
         item = self.doc.lookup(self.doc.selection[0])
@@ -241,10 +244,33 @@ class CanvasControls:
                      point(g,4)+origin if kind=="tilt" else None,
                      frame[26:28],frame,automatic,inserted)
 
+    @staticmethod
+    def _group_overlay(item):
+        return is_sticker(item) or item.get("type") in ("blur","spotlight","motion","video")
+
+    def group_shapes(self,focus):
+        """Match canvasObjectChrome group membership without duplicating the focus grips."""
+        if len(self.doc.selection)<2 or not self.available():
+            return
+        for item in self.doc.selected():
+            if (focus and item["id"]==focus.id) or not self._group_overlay(item):
+                continue
+            shape=self.shape(item)
+            if shape is not None:
+                yield shape
+
     def paint(self,p,r):
         s = self.shape()
+        grouped=False
+        if len(self.doc.selection)>1:
+            p.save()
+            p.setClipRect(r)
+            for shape in self.group_shapes(s):
+                self.ink.group_outline(p,shape,self.hovered[0]==shape.id)
+                grouped=True
+            p.restore()
         if s is None:
-            return False
+            return grouped
         hover = self.hovered[1] if self.hovered[0]==s.id else ""
         gesture = self.gesture()
         self.ink.paint(p,s,r,hover,gesture.action if gesture and gesture.editing else "")
@@ -280,7 +306,10 @@ class CanvasControls:
         item = self.top_item(pos)
         if not item and (not selected or selected.kind not in ("tilt","base")) and c.within_screen(pos):
             item = clip_at(self.doc.data,self.doc.position)
-        if not item or item["id"] in self.doc.selection or self.doc.locked(item):
+        if not item or self.doc.locked(item):
+            return None
+        if item["id"] in self.doc.selection and (len(self.doc.selection)==1 or
+                (selected and selected.id==item["id"]) or not self._group_overlay(item)):
             return None
         shape = self.shape(item)
         return shape if shape and shape.path.contains(pos) else None

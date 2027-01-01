@@ -37,17 +37,22 @@ class Choice(QAbstractButton):
     def paintEvent(self,event):
         w=self.width()
         active=self.isChecked()
+        # Native EditorOpeningChoice is a plain button. Press feedback
+        # affects the poster, label and selection border as one surface.
+        opacity=.75 if self.isDown() and self.isEnabled() else 1.
         scale=2 if self.devicePixelRatioF()>1 else 1
         if w in (78,79,84,85,86,87,88,89,90,91,92,93,94,96,98,102,110,118,126,134,144):
             language="en" if ink.language=="en" else "zh"
             state="on" if active else "off"
             exact=plate(f"choice-{language}-{self.index}-{state}-{w}",ink.dark,scale)
             with painting(self) as p:
+                p.setOpacity(opacity)
                 p.drawImage(QRectF(0,0,w,73),exact)
             return
         width=max(74,min(w,105))
         poster=plate(f"opening-{self.index}-{width}",ink.dark,scale)
         with painting(self) as p:
+            p.setOpacity(opacity)
             p.setPen(Qt.PenStyle.NoPen)
             if active:
                 fill=QColor(ink.focus)

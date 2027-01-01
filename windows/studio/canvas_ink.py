@@ -152,13 +152,21 @@ class CanvasInk:
             self.phase = phase
             self.fade.name = "fade" if shape.kind=="base" else "standard"
             self.fade.play(1,0)
-        fill, edge, width, darkness, radius = self.value
+        self.draw_outline(p,shape,self.value)
+
+    @staticmethod
+    def draw_outline(p,shape,values):
+        fill, edge, width, darkness, radius = values
         if darkness > 0 and radius > 0 and shape.kind!="mask":
             for offset in (2,1):
                 p.strokePath(shape.path, QPen(tint("black",darkness*.12),width+offset*radius))
         p.fillPath(shape.path,tint(ink.action,fill))
         if width>0:
             p.strokePath(shape.path,QPen(tint(ink.action,edge),width))
+
+    def group_outline(self,p,shape,hovered):
+        # The focus layer owns the handles and its own transition.
+        self.draw_outline(p,shape,chrome(3 if hovered else 2))
 
     def scale(self, name, target, curve):
         if name not in self.motions:

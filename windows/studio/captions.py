@@ -7,7 +7,7 @@ from functools import cmp_to_key, lru_cache
 
 from PySide6.QtCore import (QCollator, QEvent, Qt, QPoint, QRectF, QSize, QSignalBlocker, QTimer,
                             Signal, QTextBoundaryFinder)
-from PySide6.QtGui import QColor, QFontDatabase, QFont, QPainter, QPalette, QTextCursor, QTextOption
+from PySide6.QtGui import QColor, QFontDatabase, QFont, QPainter, QTextCursor, QTextOption
 from PySide6.QtWidgets import (QFrame, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QPlainTextEdit, QSizePolicy, QStyledItemDelegate,
                                QWidget)
@@ -24,7 +24,7 @@ from .document import uid, clamp, finish, project_for_render
 from .editor_tools import EditorActionMenu
 from .inspector import CAPTION_STYLE, Inspector, ParameterSlider, TEXT_KEYS, ValueBox
 from .popover import EditorPopover
-from .theme import tr, ink, col, row, button, tool, icon, panel, scroll, label, line, font, glyph
+from .theme import tr, ink, col, row, button, tool, icon, panel, scroll, label, line, font, glyph, search_field_style
 
 
 def clean_text(text):
@@ -231,11 +231,8 @@ class FamilyMenu(QWidget):
         search.setFixedHeight(15)
         search.setAccessibleName(tr("搜索字体"))
         search.setPlaceholderText(tr("搜索字体"))
-        search.setStyleSheet("QLineEdit,QLineEdit:focus{border:0;background:transparent;"
-                             "min-height:0;padding:0;font-size:12px;}")
-        palette = search.palette()
-        palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(ink.mark) if ink.dark else QColor(0, 0, 0, 72))
-        search.setPalette(palette)
+        search.setStyleSheet(search_field_style(12, raised=True))
+        search.setTextMargins(-2,0,0,0)
         header.addWidget(search, 1)
         body.addLayout(header)
         body.addWidget(line())

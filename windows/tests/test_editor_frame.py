@@ -118,6 +118,7 @@ class FrameTests(unittest.TestCase):
         title = w.monitor_mode.title
         title.show()
         self.app.processEvents()
+        self.assertEqual(title.caption.height(),title.height())
         self.assertEqual(hit_test(w, QPoint(450, 26), False), 2)
         self.assertEqual(hit_test(w, center(title.caption.maximize, w), False), 9)
 
@@ -189,6 +190,12 @@ class FrameTests(unittest.TestCase):
             b.clock.stop()
             b.check_progress()
             self.assertEqual(b._signature[0], "battery")
+            self.assertIn("接通电源后继续",b.toolTip())
+            self.assertIn("\n原始 · 60 FPS · H.264 · 高质量",b.toolTip())
+            settings.setValue("export/side",2560)
+            b.check_progress()
+            self.assertIn("\n1440p · 60 FPS",b.toolTip())
+            settings.remove("export/side")
             b.setAttribute(Qt.WA_TranslucentBackground)
             for compact in (False, True):
                 b.update_width(compact)
@@ -270,6 +277,9 @@ def verify_native():
                                 (h.caption.maximize, 9), (h.caption.close_button, 1)):
                 c = center(widget, w)
                 probes.append((c.x(), c.y(), hit))
+                if widget.parentWidget() is h.caption:
+                    probes.append((c.x(), 0, hit))
+                    probes.append((c.x(), h.height()-1, hit))
             hits = [send(0x84, 0, packed(x, y)) for x, y, _ in probes]
             print("WM_NCHITTEST", hits, flush=True)
             assert hits == [n for _, _, n in probes]

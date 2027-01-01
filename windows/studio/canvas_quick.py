@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
 
 from engine.stickers import is_sticker
 from ui_motion import Motion, continuous
-from ui_segment import thumb
 from .asset_chrome import between, tone
 from .button_surfaces import draw_plate
 from .document import finish, uid
@@ -119,11 +118,6 @@ class _FloatSurface:
         area = QRectF(self.rect())
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            if self.raised and selected:
-                painter.save()
-                painter.setOpacity(selected)
-                thumb(painter, area, ink.dark)
-                painter.restore()
             alpha = (.0 if self.raised else .08) * selected + .045 * hovered * (1 - selected)
             if alpha > 0:
                 painter.fillPath(continuous(area, 7), chrome(alpha))
@@ -268,6 +262,8 @@ class _Actions(FloatBar):
                 self.buttons[mode] = button = FloatButton(name, symbol, action=lambda k=mode: self.switch(k),
                                                          raised=True)
                 group.addWidget(button)
+            from .segmented import SelectionThumb
+            self.selection_thumb = SelectionThumb(self.groove, self.buttons.values())
             self.content.addWidget(self.groove)
             self.content.addWidget(_Separator())
             self.slider_area = QWidget(self)

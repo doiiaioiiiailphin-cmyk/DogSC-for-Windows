@@ -302,9 +302,10 @@ class Scrub(QFrame):
         super().hideEvent(event)
 
 
-def position(ui, *, mask=False, on_change=None, edges=False):
-    item = ui.item
-    layout = prop("位置")
+def position(ui, title="位置", *, mask=False, on_change=None, edges=False,
+             point=None, keys=("x","y"), initial=(.5,.5)):
+    item = ui.item if point is None else point
+    layout = prop(title, two_lines=True)
     pad = ControlWell(8)
     pad.setFixedSize(56, 56)
     grid = col(pad, 4, 3)
@@ -312,7 +313,7 @@ def position(ui, *, mask=False, on_change=None, edges=False):
     steps = (0., .5, 1.) if mask or edges else (.15, .5, .85)
 
     def sync():
-        x, y = item.get("x", .5), item.get("y", .5)
+        x, y = item.get("x", initial[0]), item.get("y", initial[1])
         for i, marker in enumerate(anchors):
             marker.setAutoExclusive(False)
             marker.setChecked(abs(x - steps[i % 3]) < .04 and abs(y - steps[i // 3]) < .04)
@@ -327,12 +328,13 @@ def position(ui, *, mask=False, on_change=None, edges=False):
         if on_change is not None:
             on_change(x, y)
         else:
-            with ui.doc.edit("移动效果区域" if mask else "移动贴图"):
+            with ui.doc.edit("移动效果区域" if mask else "调整位置" if edges else "移动贴图"):
                 item.update(x=x, y=y)
         sync()
 
     def change(key, value):
-        move(value if key == "x" else item.get("x", .5), value if key == "y" else item.get("y", .5))
+        move(value if key == keys[0] else item.get("x", initial[0]),
+             value if key == keys[1] else item.get("y", initial[1]))
 
     for j, y in enumerate(steps):
         line = row(gap=3)
@@ -345,8 +347,8 @@ def position(ui, *, mask=False, on_change=None, edges=False):
     layout.addWidget(pad)
     numbers = _Coordinates(ui)
     pair = numbers.pair
-    x_value = Scrub(ui, "x", "X", tr("%@ X 坐标").replace("%@", tr("位置")), change)
-    y_value = Scrub(ui, "y", "Y", tr("%@ Y 坐标").replace("%@", tr("位置")), change)
+    x_value = Scrub(ui, keys[0], "X", tr("%@ X 坐标").replace("%@", tr(title)), change)
+    y_value = Scrub(ui, keys[1], "Y", tr("%@ Y 坐标").replace("%@", tr(title)), change)
     pair.addWidget(x_value, 1)
     pair.addWidget(y_value, 1)
     layout.addWidget(numbers, 1)

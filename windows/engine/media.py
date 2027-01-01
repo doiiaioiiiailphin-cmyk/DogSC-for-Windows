@@ -243,14 +243,46 @@ class MediaPool:
     def __init__(self, capacity=6):
         self.capacity = capacity
         self.display_transfer = None
+        self.parallel_camera = False
+        self._camera_decode = self._camera_pool = self._camera_request = None
         self._readers: OrderedDict[tuple, VideoReader | StillReader] = OrderedDict()
 
+    def prepare_camera(self, path, time):
+        """Run the camera seek concurrently with the primary seek on cold open and replay.
+
+        Its PyAV containers belong to a single worker for their entire lifetime.
+        No decoder or LRU is shared with the main compositor.
+        """
+        if not self.parallel_camera or not path or time < 0:
+            return
+        if self._camera_decode is None:
+            from concurrent.futures import ThreadPoolExecutor
+            self._camera_decode = ThreadPoolExecutor(1, thread_name_prefix="DogSC-CameraPreview")
+            self._camera_pool = MediaPool(capacity=2)
+            self._camera_pool.display_transfer = self.display_transfer
+        previous = self._camera_request
+        if previous:
+            if previous[:2] == (path, time):
+                return
+            previous[2].cancel()
+        self._camera_request = (path, time, self._camera_decode.submit(self._camera_pool.frame, path, time))
+
     def close(self):
+        if self._camera_decode is not None:
+            self._camera_decode.submit(self._camera_pool.close).result()
+            self._camera_decode.shutdown()
+            self._camera_decode = self._camera_pool = self._camera_request = None
         for reader in self._readers.values():
             reader.close()
         self._readers.clear()
 
     def frame(self, path, time, *, slot="primary", loop=False, limit=0) -> QImage:
+        if slot=="camera" and self.parallel_camera and not loop and not limit and time>=0:
+            self.prepare_camera(path, time)
+            try:
+                return self._camera_request[2].result()
+            finally:
+                self._camera_request = None
         key = (slot, str(path))
         try:
             if key not in self._readers:

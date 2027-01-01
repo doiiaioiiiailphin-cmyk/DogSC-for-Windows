@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
 from ui_popups import DismissOnTrigger
 
 from .app_dialog import identify
-from .export_choices import CODECS, QUALITIES, RESOLUTIONS, choices, commit, make_choices, options, selected, text
+from .export_choices import CODECS, QUALITIES, QUALITY_DETAIL, RESOLUTIONS, choices, commit, make_choices, options, selected, text
 from .export_widgets import Coverage, Sheet
 from .jobs import Job, image_bgr
 from .popover import ARROW, placement, reveal_popover
@@ -107,9 +107,9 @@ class ExportPreferences(Sheet):
         heading.addStretch()
         self.reset = button("套用默认", self.use_default, "refresh", size=13)
         self.reset.setFixedSize(105 if self.english else 79,26)
-        self.reset.setStyleSheet(f"QPushButton{{font-size:12px;background:transparent;border:0;"
+        self.reset.setStyleSheet(f"QPushButton{{font-size:12px;font-weight:500;background:transparent;border:0;"
                                  f"border-radius:7px;padding:0;color:{ink.secondary};}}"
-                                 f"QPushButton:disabled{{color:{ink.mark}}}"
+                                 f"QPushButton:disabled{{color:{'#73767d' if ink.dark else '#afb3ba'}}}"
                                  f"QPushButton:hover{{background:{ink.hover}}}")
         self.reset.setToolTip(" · ".join((tr(RESOLUTIONS.get(self.baseline["side"], "720p")),
             f'{self.baseline["fps"] or self.project["fps"]:g} fps', CODECS[self.baseline["codec"]],
@@ -126,7 +126,7 @@ class ExportPreferences(Sheet):
         body.addSpacing(10)
         info = row(gap=12)
         labels = col(gap=3)
-        title = text("后台预渲染", 13)
+        title = text("后台预渲染", 13, medium=True)
         title.setFixedHeight(16)
         labels.addWidget(title)
         self.status = text("", 11, ink.secondary)
@@ -143,6 +143,8 @@ class ExportPreferences(Sheet):
         self.enabled = Switch(self.settings.value("cache/background", True, type=bool)
                               and self.settings.value("cache/enabled", True, type=bool))
         self.enabled.setAccessibleName(tr("后台预渲染"))
+        for widget in (title,self.shared,self.enabled):
+            widget.setToolTip(tr("接通电源后，DogSC 会在编辑间隙和播放流畅时准备画面。拖动或录制时会暂停，导出时自动补齐剩余部分。"))
         self.enabled.toggled.connect(self._toggle)
         info.addWidget(self.enabled)
         body.addLayout(info)
@@ -150,11 +152,13 @@ class ExportPreferences(Sheet):
         body.addWidget(line())
         body.addSpacing(15)
         self.boxes = make_choices(self.project, self.original, self.baseline, compact=True)
+        self.captions={}
         for i, (key, title) in enumerate(zip(self.boxes, ("分辨率", "帧率", "编码", "画质"))):
             if i:
                 body.addSpacing(10)
             controls = row(gap=10)
-            caption = text(title, 12)
+            caption = text(title, 13 if self.english else 12, medium=True)
+            self.captions[key]=caption
             caption.setFixedWidth(74 if self.english else 48)
             controls.addWidget(caption)
             controls.addWidget(self.boxes[key], 1)
@@ -215,6 +219,11 @@ class ExportPreferences(Sheet):
 
     def changed(self, *_):
         current = self._effective(selected(self.boxes))
+        for name,tip in (("fps","更小" if current["fps"]==30 else "更流畅"),
+                         ("codec","更省空间" if current["codec"]=="hevc" else "兼容好"),
+                         ("quality",QUALITY_DETAIL.get(current["quality"],"标准"))):
+            self.captions[name].setToolTip(tr(tip))
+            self.boxes[name].setToolTip(tr(tip))
         matches = current == self._effective(self.baseline)
         allowed = current["fps"] in (30, 60)
         if matches or not allowed:

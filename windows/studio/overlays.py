@@ -5,14 +5,23 @@ from PySide6.QtWidgets import QAbstractSpinBox,QAbstractButton,QSizePolicy,QWidg
 from PySide6.QtGui import QPainter,QColor
 from ui_motion import Motion, continuous
 from .measurements import data
-from .measured_text import LineLabel
-from .theme import ink,tr,col,row,label,panel
+from .measured_text import LineLabel, TextBlock
+from .theme import ink,tr,row,label,panel
 
 
-def prop(title):
+def prop(title, *, two_lines=False):
     h=row(gap=10)
     name=LineLabel(title,13,400,ink.secondary)
-    name.setFixedWidth(88 if ink.language=="en" else 64)
+    width=88 if ink.language=="en" else 64
+    if two_lines and name.sizeHint().width()>width:
+        # EditorPositionPad allows two lines. Balance Han labels so the
+        # last character does not wrap onto a line of its own.
+        text=tr(title)
+        name=TextBlock(title,13,2)
+        name.setSizePolicy(QSizePolicy.Policy.Fixed,QSizePolicy.Policy.Fixed)
+        if all("\u3400"<=c<="\u9fff" for c in text):
+            name.setContentsMargins(0,0,max(0,width-13*((len(text)+1)//2)),0)
+    name.setFixedWidth(width)
     h.addWidget(name)
     return h
 
@@ -95,14 +104,6 @@ class ScrubValue:
         b.valueChanged.connect(lambda x: fn(x/mult) if fn else ui._write(key,x/mult))
 
 
-def pair(ui,a,b,fn=None,vertical=False):
-    w=QWidget()
-    h=col(w,gap=4) if vertical else row(w,gap=6)
-    for spec in (a,b):
-        h.addWidget(ScrubValue(ui,spec,(lambda v,k=spec[0]:fn(k,v)) if fn else None).box,1)
-    return w
-
-
 class ControlWell(QWidget):
     """EditorTheme.controlWell and the measured SwiftUI corner profile."""
     def __init__(self,radius):
@@ -124,7 +125,6 @@ class Anchor(QAbstractButton):
         self.setAutoExclusive(True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setAccessibleName(tr(("左上","上","右上","左","居中","右","左下","下","右下")[n]))
-        self.setToolTip(self.accessibleName())
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.transition=Motion(self,"standard",lambda _:self.update())
         self.toggled.connect(self._transition)
@@ -151,50 +151,3 @@ class Anchor(QAbstractButton):
             p.setPen(Qt.PenStyle.NoPen)
             radius=2+self.transition.current
             p.drawEllipse(QPointF(7,7),radius,radius)
-
-
-def position(ui,title="位置",x="x",y="y",steps=(0.,.5,1.),initial=(.5,.5),on_change=None):
-    h=prop(title)
-    pad=ControlWell(8)
-    pad.setFixedSize(56,56)
-    grid=col(pad,4,3)
-    buttons=[]
-    values={x:ui.values.get(x,initial[0]),y:ui.values.get(y,initial[1])}
-    def sync():
-        for i,b in enumerate(buttons):
-            b.setAutoExclusive(False)
-            b.setChecked(abs(values[x]-steps[i%3])<.04 and abs(values[y]-steps[i//3])<.04)
-            b.setAutoExclusive(True)
-    def choose(a,b):
-        values.update({x:a,y:b})
-        for key in (x,y):
-            edit=ui.inputs[key]
-            with QSignalBlocker(edit): edit.setValue(100*values[key])
-        if on_change:
-            on_change(a,b)
-        else:
-            with ui.doc.edit("调整位置",("pos",tuple(ui.doc.selection),x,y)):
-                dest=ui.values
-                if ui.is_style:
-                    dest=ui.doc.data["style"] if ui.global_style else ui.item["style"]
-                dest.update(values)
-                ui.values.update(values)
-        sync()
-    for j in range(3):
-        line=row(gap=3)
-        for i in range(3):
-            b=Anchor(3*j+i)
-            b.clicked.connect(lambda checked=False,i=i,j=j:choose(steps[i],steps[j]))
-            buttons.append(b)
-            line.addWidget(b)
-        grid.addLayout(line)
-    sync()
-    h.addWidget(pad)
-    def changed(key,v):
-        values[key]=v
-        if on_change:on_change(values[x],values[y])
-        else:ui._write(key,v)
-        sync()
-    h.addWidget(pair(ui,(x,"X",tr(title)+" X",values[x],0,100,100,"%",0),
-                      (y,"Y",tr(title)+" Y",values[y],0,100,100,"%",0),changed,vertical=ink.language=="en" or ui.width()<300),1)
-    ui.form.addLayout(h)

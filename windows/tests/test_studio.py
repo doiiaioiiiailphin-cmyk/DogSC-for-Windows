@@ -307,8 +307,45 @@ class Studio(unittest.TestCase):
         self.assertIsNone(w.timeline.cache_writing)
         self.assertTrue(until(lambda:w._preparing is None and w._cache_task is None))
 
+    def test_07_monitor_width_and_quality_menu(self):
+        m=self.w.monitor
+        old_size,old_quality,old_compression=m.size(),m.high,m._compression
+        try:
+            m.set_compression(0)
+            for width in (480,479,452,451,438,437,390,389,376,480):
+                m.resize(width+44,455)
+                m._layout_stage()
+                self.assertEqual(not m.duration_label.isHidden(),width>=438)
+                self.assertEqual(not m.volume.isHidden(),width>=390)
+                self.assertEqual(not m.quality.isHidden(),width>=480)
+                self.assertEqual(not m.compact_quality.isHidden(),width<480)
+                self.assertEqual(not m.rules[3].isHidden(),width>=452)
+                self.assertLess(m.grid_btn.geometry().right(),m.rate_btn.x())
+            m.resize(420,455)
+            m._layout_stage()
+            m.set_quality(True)
+            self.assertEqual(m.compact_quality.text(),"原画")
+            pop=m.compact_quality.open_menu()
+            self.assertEqual([b.selected for b in pop.content.rows],[False,True])
+            self.assertEqual(pop.content.rows[0].detail,m.smooth_btn.toolTip())
+            QTest.mouseClick(pop.content.rows[0],Qt.LeftButton)
+            self.assertFalse(m.high)
+            self.assertEqual(m.compact_quality.text(),"流畅")
+            self.assertTrue(m.smooth_btn.isChecked())
+        finally:
+            m.set_quality(old_quality)
+            m.resize(old_size)
+            m.set_compression(old_compression)
+
     def test_08_theme(self):
         w = self.w
+        self.assertEqual(w.monitor.smooth_btn.toolTip(),"降低预览分辨率，播放更流畅")
+        self.assertEqual(w.monitor.orig_btn.toolTip(),"按素材原分辨率预览")
+        w.header.begin()
+        self.assertEqual(w.header.pencil.accessibleName(),"完成")
+        self.assertFalse(w.header.folder.isEnabled())
+        w.header.commit(cancel=True)
+        self.assertEqual(w.header.pencil.accessibleName(),"重命名项目")
         w.invoke("undo")
         self.host.shell.set_appearance("theme", "dark")
         app.processEvents()
@@ -317,6 +354,8 @@ class Studio(unittest.TestCase):
         self.assertIsNot(self.w, self.host.editor)
         self.host.shell.set_appearance("language", "en")
         self.assertEqual(self.host.editor.header.export.text(), "Export")
+        self.assertEqual(self.host.editor.monitor.smooth_btn.toolTip(),"Lower preview resolution for smoother playback")
+        self.assertEqual(self.host.editor.monitor.orig_btn.toolTip(),"Preview at the source resolution")
         self.host.editor.switch("music")
         self.host.editor.switch("assistant")
         self.host.editor.switch("titles")
@@ -342,6 +381,8 @@ class Studio(unittest.TestCase):
         with patch("studio.storage.save", side_effect=delayed):
             w.autosave()
             self.assertTrue(until(started.is_set))
+            self.assertEqual(w.header.status.accessibleIdentifier(), "editor.persistence.saving")
+            self.assertEqual(w.header.status.width(), 12)
             with d.edit("title"):
                 d.data["title"] = "B"
             release.set()
@@ -349,6 +390,8 @@ class Studio(unittest.TestCase):
         self.assertEqual(load(w.source)[0]["title"], "A")
         self.assertEqual(d.data["title"], "B")
         self.assertTrue(d.dirty)
+        self.assertEqual(w.header.status.accessibleIdentifier(), "editor.persistence.editing")
+        self.assertEqual(w.header.status.width(), 0)
         w.autosave()
         # Reproduce completion between emitting the worker result and handling
         # the queued GUI callback. Waiting for finished here would hang.
@@ -356,6 +399,8 @@ class Studio(unittest.TestCase):
         self.assertIsNotNone(w._auto_job)
         w.finish_autosave()
         self.assertFalse(d.dirty)
+        self.assertEqual(w.header.status.accessibleIdentifier(), "editor.persistence.saved")
+        self.assertEqual(w.header.status.width(), 0)
         self.assertEqual(load(w.source)[0], d.data)
         self.assertFalse(w.host._recovery_file(w.source).exists())
         with d.edit("title"):
@@ -398,7 +443,7 @@ class Studio(unittest.TestCase):
 
     def test_11_conflicts_after_appearance_change(self):
         from unittest.mock import patch
-        from PySide6.QtWidgets import QMessageBox
+        from studio.app_dialog import AppDialog
         from studio.storage import signature
         host=self.host
         before=self.w._saved_signature
@@ -414,10 +459,18 @@ class Studio(unittest.TestCase):
         current.autosave()
         current.finish_autosave()
         self.assertTrue(current.doc.dirty)
+        badge=current.header.status
+        self.assertEqual(badge.accessibleIdentifier(), "editor.persistence.failed")
+        self.assertTrue(badge.isEnabled())
+        self.assertGreater(badge.width(), 12)
+        with patch("studio.dialogs.alerts") as show:
+            badge.click()
+            show.assert_called_once()
+            self.assertIn(badge.message, show.call_args.args[2])
         self.assertEqual(load(current.source)[0],external)
-        with patch("studio.operations.alerts"),patch.object(QMessageBox,"question",return_value=QMessageBox.StandardButton.Cancel):
+        with patch("studio.operations.alerts"),patch.object(AppDialog,"respond",return_value=("cancel","")):
             self.assertFalse(current.may_close())
-        with patch("studio.operations.alerts"),patch.object(QMessageBox,"question",return_value=QMessageBox.StandardButton.Discard):
+        with patch("studio.operations.alerts"),patch.object(AppDialog,"respond",return_value=("discard","")):
             self.assertTrue(current.may_close())
         self.assertEqual(load(current.source)[0],external)
         current.auto_timer.stop()

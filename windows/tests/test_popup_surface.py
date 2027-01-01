@@ -54,6 +54,9 @@ class PopupSurface(unittest.TestCase):
         button = theme.tool("play", "播放或暂停  Space", None, 36, 18, theme.ink.sheet)
         button.setParent(self.host)
         button.show()
+        # A pending host activation closes an already visible QTipLabel.
+        # Deliver the hover after the target window has actually been shown.
+        self.app.processEvents()
         point = button.rect().center()
         self.addCleanup(theme.configure, resources_dir(), "zh", "light")
         self.addCleanup(QToolTip.hideText)

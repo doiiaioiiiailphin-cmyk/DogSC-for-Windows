@@ -178,6 +178,75 @@ class Choice(QComboBox):
             ev.ignore()
 
 
+def _inspector_hairline():
+    from .editor_tools import chrome
+    divider=line()
+    divider.setStyleSheet(f"QFrame#hair {{background:{chrome(.10).name(QColor.NameFormat.HexArgb)};}}")
+    return divider
+
+
+class _FrameText(QLineEdit):
+    """ScreenFrameMetadataField. A focus session previews one undoable edit."""
+    def __init__(self,ui,key,title,hint):
+        from .editor_tools import chrome
+        super().__init__(str(ui.values[key]))
+        self.ui,self.key=ui,key
+        self.session=None
+        window_title=key=="frame_title"
+        self.action="修改窗口标题" if window_title else "修改浏览器地址"
+        self.setAccessibleName(tr(title))
+        self.setToolTip(tr(self.action))
+        self.setPlaceholderText(tr(hint))
+        self.setMaxLength(120 if window_title else 240)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
+        argb=QColor.NameFormat.HexArgb
+        stroke=QColor(ink.title)
+        stroke.setAlphaF(stroke.alphaF()*.46)
+        self.setStyleSheet(
+            "QLineEdit,QLineEdit:focus{font-size:11px;padding:0 8px;min-height:28px;max-height:28px;"
+            f"border:1px solid {chrome(.07).name(argb)};border-radius:6px;"
+            f"background:{chrome(.055).name(argb)};color:{ink.title};"
+            f"placeholder-text-color:{ink.mark if ink.dark else '#b4b4b4'};}}"
+            f"QLineEdit:focus{{background:{chrome(.09).name(argb)};border-color:{stroke.name(argb)};}}")
+        self.setFixedHeight(30)
+        self.textEdited.connect(self.preview)
+        self.returnPressed.connect(self.clearFocus)
+
+    def preview(self,text):
+        # Start on the first edit so a focus change alone never consumes
+        # a pending slider or card command.
+        doc=self.ui.doc
+        if self.hasFocus() and self.session is None and doc._gesture is None:
+            self.original=self.ui.values[self.key]
+            doc.begin(self.action)
+            self.session=doc._gesture
+        self.ui._write(self.key,text)
+
+    def finish(self,cancel=False):
+        session,self.session=self.session,None
+        if session is None or self.ui.doc._gesture is not session:
+            return
+        value=self.original if cancel else self.text().strip()
+        if value!=self.text():
+            self.setText(value)
+            if not cancel:
+                self.ui._write(self.key,value)
+        self.ui.doc.commit(cancel=cancel)
+
+    def focusOutEvent(self,event):
+        self.finish()
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self,event):
+        if event.key()==Qt.Key.Key_Escape:
+            self.finish(cancel=True)
+            self.clearFocus()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class _SectionItem(QWidgetItem):
     """Apply EditorInspectorSection's negative horizontal padding to the entire button."""
     def __init__(self,widget,pad):
@@ -281,6 +350,7 @@ class Inspector(QWidget):
     def show_page(self, k):
         if k=="canvas" and self.page!="canvas":
             self.background_tab=None
+            self.full_wallpapers=True
         if k=="layout":
             self.expanded_sections.add("layout")
             self.page="home"
@@ -503,7 +573,7 @@ class Inspector(QWidget):
             # EditorInspectorSection applies editorToolbarPress to the entire label.
             from .button_surfaces import install
             head.setStyleSheet("QPushButton{background:transparent;border:0;padding:0;}")
-            install(head,"toolbarWide")
+            install(head,"toolbarWide",radius=9)
             if width_pad==pad:stack.addWidget(head)
             else:
                 head.setParent(group)
@@ -511,7 +581,7 @@ class Inspector(QWidget):
                 head.show()
         elif text:
             stack.addWidget(label(text,"section"))
-        for child in (slot,line()):
+        for child in (slot,_inspector_hairline()):
             gap=width_pad-(outset if child is slot else 0)
             inset=row(margin=(gap,0,gap,0))
             if child is slot:body_row=inset
@@ -657,7 +727,7 @@ class Inspector(QWidget):
         if lo>=0:
             if suffix=="×":knee=step
             elif suffix.strip()=="s":knee=.5*step
-            elif suffix=="px" or key in ("padding","radius","border","frame_inner","frame_outer","background_blur","cursor_stiffness","cursor_damping"):
+            elif suffix=="px" or key in ("padding","radius","border","camera_border","frame_inner","frame_outer","background_blur","cursor_stiffness","cursor_damping"):
                 knee=max((hi-lo)/8.,1.)*step
         bar = ParameterSlider(
             round(lo * step), round(hi * step), round(show(initial) * step), round(show(reset) * step),knee
@@ -817,8 +887,8 @@ class Inspector(QWidget):
         arrow=Chevron(row_button,open_now,overview=True,triggered=toggled)
         layout.addWidget(arrow)
         from .button_surfaces import install
-        install(row_button,"toolbarWide")
-        if key=="layout" and open_now:install(reset,"toolbarWide")
+        install(row_button,"toolbarWide",radius=9 if inline else 8)
+        if key=="layout" and open_now:install(reset,"toolbarWide",radius=9)
         for child in row_button.findChildren(QLabel):
             child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         if expand:
@@ -983,31 +1053,8 @@ class Inspector(QWidget):
             return text[1:] if text.startswith("0") and len(text.split(":"))==2 else text
         return stamp(c["start"])+" – "+stamp(finish(c))
 
-    def _scope_control(self):
-        from .segment_inspector import inserted,visual_style
-        if self.item and inserted(self.item) and not visual_style(self.item):
-            note=label("素材默认外观","muted")
-            note.setStyleSheet("font-size:11px;font-weight:500;")
-            note.setFixedHeight(14)
-            note.setToolTip(tr("使用插入素材的默认外观")+" · "+tr("调整仅作用于这一段"))
-            return note
-        self.scope_button=scope=button("",lambda:self._scene_scope(scope),"chevronDown","",10)
-        scope.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        scope.setAccessibleName(tr("片段外观"))
-        self._update_scope()
-        return scope
-
     def _update_scope(self):
-        from .segment_inspector import inserted,visual_style
-        own=bool(self.item and visual_style(self.item))
-        scope=self.scope_button
-        status=tr("已自定义此素材的外观" if self.item and inserted(self.item) else
-                  "已覆盖此段的画面外观" if own else "继承全片画面外观")
-        scope.setAccessibleDescription(status)
-        scope.setToolTip(status+" · "+tr("调整仅作用于这一段"))
-        scope.setText(tr("独立外观" if own else "继承全片"))
-        scope.setStyleSheet(f"font-size:11px;font-weight:600;padding:0;color:{ink.action if own else ink.body};")
-        measurements.fit(scope,"editor.scene.scope",scope.fontMetrics().horizontalAdvance(scope.text())+25,26)
+        self.scope_button.sync(self.item)
 
     def _detail_header(self):
         self.form.setSpacing(0)
@@ -1019,21 +1066,13 @@ class Inspector(QWidget):
             self.badge.setText(title)
             self.badge.setFixedWidth(max(89,self.badge.fontMetrics().horizontalAdvance(title)+14))
             self.badge.show()
-            line1=row(gap=8)
-            times=label(self._span(c),"muted")
-            times.setStyleSheet("font-size:11px;font-weight:500;")
-            line1.addWidget(times,1)
-            line1.addWidget(self._scope_control())
-            self.form.addLayout(line1)
+            from .segment_inspector import scope_header
+            self.form.addWidget(scope_header(self,c))
             self.form.addSpacing(20)
         if self.page in ("canvas","mockup"):
             self.stage=FramePreview(self,PATTERNS)
             self.form.addWidget(self.stage)
             self.form.addSpacing(26)
-
-    def _scene_scope(self,anchor):
-        from .segment_inspector import appearance_menu
-        return appearance_menu(self,anchor)
 
     def _home(self):
         data=self.doc.data
@@ -1045,17 +1084,10 @@ class Inspector(QWidget):
         self.global_style=len(data["clips"])<=1
         self.values=v=DEFAULT_STYLE | data["style"] | (c["style"] if c else {})
         if c and not self.global_style:
-            header=row(margin=(8,0,8,0),gap=8)
+            from .segment_inspector import scope_header
             n=data["clips"].index(c)+1
-            badge=label(f"第 {n} 段" if ink.language=="zh" else f"Clip {n}")
-            badge.setFixedSize(49,23)
-            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            badge.setStyleSheet(f"font-size:11px;font-weight:600;background:{ink.selection};color:{ink.focus};border-radius:6px")
-            header.addWidget(badge)
-            times=LineLabel(self._span(c),11,500,ink.secondary)
-            header.addWidget(times,1)
-            header.addWidget(self._scope_control())
-            self.form.addLayout(header)
+            title=f"第 {n} 段" if ink.language=="zh" else f"Clip {n}"
+            self.form.addWidget(scope_header(self,c,inset=8,badge_text=title))
             if c.get("crop_override"):
                 from .crop_controls import segment_actions
                 segment_actions(self, c)
@@ -1063,7 +1095,7 @@ class Inspector(QWidget):
         self._appearance_rows(v)
         self._overview_separator()
         top=row(margin=(8,0,8,0))
-        head=label("全片","muted")
+        head=LineLabel("全片",12,500,ink.secondary)
         head.setFixedHeight(15)
         top.addWidget(head)
         self.form.addLayout(top)
@@ -1078,7 +1110,7 @@ class Inspector(QWidget):
     def _overview_separator(self):
         self.form.addSpacing(11)
         l=row(margin=(8,0,8,0))
-        l.addWidget(line())
+        l.addWidget(_inspector_hairline())
         self.form.addLayout(l)
         self.form.addSpacing(12)
 
@@ -1091,13 +1123,15 @@ class Inspector(QWidget):
         bg=v["background"]
         desc=PATTERNS.get(v["pattern"],v["pattern"]) if bg=="pattern" else {"solid":"纯色","gradient":"渐变","image":"图片","video":"动态壁纸","blur":"画面模糊","none":"无"}.get(bg,bg)
         if framed:self._overview_row("canvas",desc)
-        padding,radius=round(v["padding"]*10.8),round(v["radius"])
+        frame=frame_choice(v["frame"])
+        radius=v["radius"] if frame=="none" else v.get("frame_inner")
+        if radius is None:radius=frame_defaults(frame)["frame_inner"]
+        padding,radius=int(v["padding"]*10.8+.5),int(radius+.5)
         summary=f"边距 {padding} · 圆角 {radius}" if ink.language=="zh" else f"Padding {padding} · Radius {radius}"
         self._overview_row("layout",summary if framed else f"{round(v['scale']*100)}%",inline=True)
         if framed:
-            names={"none":"无边框","mac":"浅色窗口","macDark":"深色窗口","browser":"浅色浏览器",
-                   "browserDark":"深色浏览器","phone":"手机","tablet":"平板"}
-            self._overview_row("mockup",names[frame_choice(v["frame"])])
+            names={"none":"无边框","mac":"Windows 窗口","browser":"浏览器","phone":"iPhone","tablet":"iPad"}
+            self._overview_row("mockup",names[frame.removesuffix("Dark")])
         self._overview_separator()
         from .cursor_inspector import cursor_name
         cursor=cursor_name(v["cursor"])
@@ -1126,6 +1160,9 @@ class Inspector(QWidget):
         self.refresh(True)
 
     def _set_scene(self,values,reason):
+        for key in ("frame_title","frame_address"):
+            field=self.inputs.get(key)
+            if isinstance(field,_FrameText):field.finish()
         with self.doc.edit(reason):
             for key,value in values.items():
                 self._style_target(key)[key]=value
@@ -1173,21 +1210,39 @@ class Inspector(QWidget):
 
     def _system_wallpapers(self):
         import os
-        from .inspector_cards import WallpaperChoice
+        from .inspector_cards import WallpaperChoice, WallpaperStrip, desktop_wallpaper
         head=row()
         title=label("本机壁纸","muted")
         title.setStyleSheet("font-size:11px;font-weight:600;")
         head.addWidget(title)
         head.addStretch()
-        head.addWidget(tool("refresh","重新载入壁纸",lambda:self.refresh(True),28,13))
+        head.addWidget(tool("refresh","重新读取本机壁纸",lambda:self.refresh(True),28,13))
         self.form.addLayout(head)
         self.form.addSpacing(10)
         root=Path(os.environ.get("WINDIR","C:/Windows"))/"Web"/"Wallpaper"
         files=sorted((p for p in root.glob("*/*") if p.is_file() and not p.is_symlink() and
                       p.suffix.lower() in (".jpg",".jpeg",".bmp",".png",".webp")),key=lambda p:str(p).lower())
+        current=desktop_wallpaper()
+        if current:
+            files=[current]+[p for p in files if p!=current]
         if files:
-            entries=[WallpaperChoice(self,p,self._select_wallpaper) for p in files]
-            self.form.addWidget(ChoiceGrid(self,entries,"texture"))
+            self.form.addWidget(WallpaperStrip(self,files,current,self._select_wallpaper))
+            self.form.addSpacing(6)
+            group=row()
+            group.addWidget(label("全部壁纸","muted"))
+            group.addStretch()
+            expanded=getattr(self,"full_wallpapers",True)
+            def toggle():
+                self.full_wallpapers=not expanded
+                self.refresh(True)
+            expand=button("收起" if expanded else "展开",toggle)
+            expand.setToolTip(tr("收起全部壁纸" if expanded else "查看全部壁纸"))
+            expand.setStyleSheet(f"padding:0;border:none;background:transparent;color:{ink.secondary};font-size:12px;")
+            group.addWidget(expand)
+            self.form.addLayout(group)
+            if expanded:
+                entries=[WallpaperChoice(self,p,self._select_wallpaper,current) for p in files]
+                self.form.addWidget(ChoiceGrid(self,entries,"texture"))
         else:
             choose=button("选择图片或视频…",self._choose_image,"photo.badge.plus","secondary",14)
             choose.setFixedHeight(28)
@@ -1237,15 +1292,16 @@ class Inspector(QWidget):
         reset=row()
         reset.addStretch()
         restore=button("还原样式",lambda:select(current),"refresh","",13)
+        restore.setToolTip(tr("恢复当前样机的默认外观，保留标题和网址"))
         restore.setFixedSize(max(90,restore.fontMetrics().horizontalAdvance(restore.text())+34),28)
         reset.addWidget(restore)
         self.form.addLayout(reset)
         if desktop:
             self.form.addSpacing(10)
             title,key,hint=("窗口标题","frame_title","可留空") if current.startswith("mac") else ("网址或文字","frame_address","example.com")
-            entry=row(gap=8)
-            name=label(title,"muted")
-            name.setFixedWidth(64 if ink.language=="zh" else 95)
+            entry=row(gap=10)
+            name=LineLabel(title,11,500,ink.secondary)
+            name.setFixedWidth(62)
             entry.addWidget(name)
             if key=="frame_title":
                 from PySide6.QtGui import QIcon,QPixmap
@@ -1262,12 +1318,7 @@ class Inspector(QWidget):
                     clear_icon=tool("close","移除窗口图标",lambda:self._set_scene({"frame_icon":""},"移除窗口图标"),20,12)
                     clear_icon.setObjectName("clearWindowIcon")
                     entry.addWidget(clear_icon)
-            field=QLineEdit(str(self.values[key]))
-            field.setPlaceholderText(tr(hint))
-            field.setAccessibleName(tr(title))
-            field.setFixedHeight(30)
-            field.setMaxLength(120 if key=="frame_title" else 240)
-            field.textEdited.connect(lambda text:self._write(key,text))
+            field=_FrameText(self,key,title,hint)
             entry.addWidget(field,1)
             self.inputs[key]=field
             self.form.addLayout(entry)

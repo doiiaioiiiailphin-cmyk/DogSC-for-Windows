@@ -24,7 +24,9 @@ def display_sdr(image,codec=None,*,color_trc=None,color_primaries=None):
     # target of the Windows editor. Keep tagged sRGB/HDR and stills intact.
     if image.isNull() or image.colorSpace().isValid() or not _video_sdr(codec,color_trc,color_primaries):
         return image
-    image=QImage(image)
+    # bits() below needs a detached buffer on both preview decode threads.
+    # Avoid concurrent PySide overload resolution for the copy constructor.
+    image=image.copy()
     if image.format() in (QImage.Format.Format_BGR888,QImage.Format.Format_RGB888):
         data=np.ndarray((image.height(),image.width(),3),dtype=np.uint8,buffer=image.bits(),
                         strides=(image.bytesPerLine(),3,1))

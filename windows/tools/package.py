@@ -18,8 +18,8 @@ import model
 
 ROOT=Path(__file__).resolve().parents[1]
 BUILD=ROOT/'.build'
-VERSION='0.4.3'
-BUILD_NUMBER=28
+VERSION='0.4.4'
+BUILD_NUMBER=29
 ARCHIVE=f'DogSC-Windows-{VERSION}-x64.zip'
 
 
@@ -106,6 +106,8 @@ def verify_files(folder):
         '_internal/ui_lessons.zip':ROOT/'ui_lessons.zip',
         '_internal/ui_tour.zip':ROOT/'ui_tour.zip',
         '_internal/studio/catalog.json':ROOT/'studio'/'catalog.json',
+        '_internal/studio/application_tools.json':ROOT/'studio'/'application_tools.json',
+        '_internal/studio/project_assets.json':ROOT/'studio'/'project_assets.json',
         '_internal/studio/mac_metrics.json':ROOT/'studio'/'mac_metrics.json',
         '_internal/studio/agent_metrics.json':ROOT/'studio'/'agent_metrics.json',
         '_internal/studio/agent_readouts.zip':ROOT/'studio'/'agent_readouts.zip',
@@ -121,6 +123,9 @@ def verify_files(folder):
     }
     intro=ROOT/'recorder'/'opening'
     fonts=ROOT.parent/'dogsc'/'Resources'/'Fonts'
+    art=fonts.parent/'Support'/'FolderArt'
+    expected.update({f'_internal/Resources/Support/FolderArt/{src.relative_to(art).as_posix()}':src
+                     for src in art.rglob('*') if src.is_file()})
     for name in ('Drift.m4a','Glass.m4a','Sweep.m4a','NightRadio.m4a'):
         expected[f'_internal/Resources/Support/Soundtrack/{name}']=fonts.parent/'Support'/'Soundtrack'/name
     expected.update({f'_internal/Resources/Fonts/{src.name}':src for src in fonts.iterdir() if src.is_file()})

@@ -85,22 +85,20 @@ class Reader:
         }[kind]
 
 
-def generate():
+def generate(application=False):
     text = SOURCE.read_text(encoding="utf8")
     names = {}
     for item in re.finditer(r"private static let (\w+)[^=\n]*=\s*", text):
         key = item.group(1)
         names[key] = Reader(text[item.end() :], names).value()
     out = []
-    for part in (
-        text.split("public static let all:")[1]
-        .split("public static let methodByToolName")[0]
-        .split("AgentToolSpec(")[1:]
-    ):
+    section = text.split("public static let all:")[1].split("public static let applicationMethods")[0]
+    section = section.split("public static let applicationTools:")[int(application)]
+    for part in section.split("AgentToolSpec(")[1:]:
         data = Reader(part, names).fields()
         schema = dict(type="object", properties=data.get("properties", {}), required=data.get("required", []))
         out.append(dict(name=data["name"], description=data["description"], inputSchema=schema))
-    if len({entry["name"] for entry in out}) != 39:
+    if len({entry["name"] for entry in out}) != (5 if application else 39):
         raise ValueError("Unexpected upstream tool count")
     return out
 
@@ -108,4 +106,6 @@ def generate():
 if __name__ == "__main__":
     data = generate()
     DEST.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf8")
+    DEST.with_name("application_tools.json").write_text(
+        json.dumps(generate(True), indent=2, ensure_ascii=False) + "\n", encoding="utf8")
     print(len(data))

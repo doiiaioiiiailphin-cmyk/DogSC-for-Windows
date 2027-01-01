@@ -814,6 +814,20 @@ class MediaList(QListWidget):
             self.player.setPosition(round(1000*clamp(a if at is None else at,a,max(a,b-.02))))
         self.player.play()
 
+    def viewportEvent(self,event):
+        from PySide6.QtCore import QEvent
+        if event.type()==QEvent.Type.ToolTip:
+            from PySide6.QtWidgets import QToolTip
+            point=event.pos()
+            item=self.itemAt(point)
+            handle=self._handle(item,point)
+            if handle and not self._action_at(item,point):
+                title=tr("入点" if handle[3]=="left" else "出点")
+                detail=tr("按住 Alt 拖动微调，双击恢复整段")
+                QToolTip.showText(event.globalPos(),title+" · "+detail,self.viewport())
+                return True
+        return super().viewportEvent(event)
+
     def _handle(self,item,pt):
         if item is None or item.data(MISSING) or item.data(CLASS) not in ("recording","video","audio"):
             return None

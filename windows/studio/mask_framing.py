@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from math import exp
+from math import ceil, exp
 
 import shiboken6
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, Qt
@@ -10,14 +10,15 @@ from PySide6.QtGui import QImage, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from engine.clocks import track_range
-from engine.drawing import color, shaped
+from engine.drawing import blurred, color, shaped, surface
 from engine.geometry import source_time
 from engine.inspection import camera_crop
 from engine.sync import stamp
 from .crop_transport import read_frame
 from .document import clamp
 from .jobs import Job
-from .overlays import pair
+from ui_motion import Motion, continuous
+from .overlays import ScrubValue
 from .theme import font, glyph, ink, row, tool, tr
 
 
@@ -56,6 +57,9 @@ class FramingPad(QWidget):
         self.origin=None
         self.drag=None
         self.image=QImage()
+        self._edge_key=None
+        self._hover=Motion(self,"hover",lambda _:self.update())
+        self._axes=[]
         self.keyframe=None
         self.setFixedHeight(168)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -95,17 +99,41 @@ class FramingPad(QWidget):
         return mask_layout(self.size(),self.source_aspect,self.mask_aspect,
                            (self.values.get(x,.5),self.values.get(y,.5)),self.values.get(z,1.))
 
+    def _outline(self,mask,radius,active):
+        # The shadow belongs to the aperture stroke alone. Panning or zooming
+        # the preview beneath it does not invalidate this small cached layer.
+        dpr=self.devicePixelRatioF()
+        key=(self.size(),dpr,mask,radius,active)
+        if self._edge_key!=key:
+            width=1.5 if active else 1.
+            inset=width/2
+            path=shaped(mask.adjusted(inset,inset,-inset,-inset),max(0.,radius-inset))
+            layer=surface(ceil(self.width()*dpr),ceil(self.height()*dpr),False)
+            layer.setDevicePixelRatio(dpr)
+            with QPainter(layer) as shadow:
+                shadow.setRenderHint(QPainter.RenderHint.Antialiasing)
+                shadow.translate(0,.5)
+                shadow.setPen(QPen(color("black",.22),width))
+                shadow.drawPath(path)
+            self._edge_shadow=blurred(layer,2*dpr)
+            self._edge_shadow.setDevicePixelRatio(dpr)
+            self._edge_path=path
+            self._edge_key=key
+        return self._edge_shadow,self._edge_path
+
     def paintEvent(self,event):
         mask,image=self.frames()
         radius=min(mask.width(),mask.height())*self.radius
-        boundary=shaped(QRectF(self.rect()),10)
+        boundary=continuous(QRectF(self.rect()),10)
+        # The editable radius can be fractional and exceed the fixed UI contour table.
         aperture=shaped(mask,radius)
-        active=self.drag is not None or self.origin is not None
+        active=self.drag is not None or self.origin is not None or any(x.hasFocus() for x in self._axes)
+        hover=clamp(self._hover.current,0.,1.)
         with QPainter(self) as p:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.setClipPath(boundary)
-            p.fillPath(boundary,color("white" if ink.dark else "black",.05))
+            p.fillPath(boundary,color(ink.title,.05))
             for full in (False,True):
                 p.save()
                 if full:
@@ -132,32 +160,44 @@ class FramingPad(QWidget):
                     p.drawLine(QPointF(x,mask.top()),QPointF(x,mask.bottom()))
                     p.drawLine(QPointF(mask.left(),y),QPointF(mask.right(),y))
                 p.restore()
-                p.setPen(QPen(color(ink.focus,.85),.75))
+                p.setPen(QPen(color(ink.action,.85),.75))
                 if self.values[self.keys[0]]==.5:
                     p.drawLine(QPointF(mask.center().x(),mask.top()),QPointF(mask.center().x(),mask.bottom()))
                 if self.values[self.keys[1]]==.5:
                     p.drawLine(QPointF(mask.left(),mask.center().y()),QPointF(mask.right(),mask.center().y()))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(color(ink.focus,1.) if active else color("#ffffff",.88),1.5 if active else 1.))
-            p.drawPath(aperture)
-            if not active and self.underMouse():
-                p.setFont(font(10))
+            shadow,outline=self._outline(mask,radius,active)
+            p.drawImage(QPointF(),shadow)
+            p.setPen(QPen(color(ink.action) if active else color("#ffffff",.88),1.5 if active else 1.))
+            p.drawPath(outline)
+            if self.drag is None and self.origin is None and hover>0:
+                p.save()
+                p.setOpacity(hover)
+                face=font(10)
+                face.setWeight(face.Weight.Medium)
+                p.setFont(face)
                 text=tr("拖动平移 · 双指缩放")
                 width=p.fontMetrics().horizontalAdvance(text)+14
                 rect=QRectF((self.width()-width)/2,self.height()-24,width,18)
                 p.fillPath(shaped(rect,9),color("#000000",.42))
                 p.setPen(color("#ffffff",.92))
                 p.drawText(rect,Qt.AlignmentFlag.AlignCenter,text)
-            p.setPen(QPen(color(ink.focus,.75 if active else .35 if self.underMouse() else .08),.5))
-            p.drawPath(boundary)
+                p.restore()
+            p.setPen(QPen(color(ink.focus,.75 if active else .08+.27*hover),.5))
+            p.drawPath(shaped(QRectF(self.rect()).adjusted(.25,.25,-.25,-.25),9.75))
 
     def enterEvent(self,event):
-        self.update()
+        self._hover.play(1.)
         super().enterEvent(event)
 
     def leaveEvent(self,event):
-        self.update()
+        self._hover.play(0.)
         super().leaveEvent(event)
+
+    def eventFilter(self,widget,event):
+        if event.type() in (QEvent.Type.FocusIn,QEvent.Type.FocusOut):
+            self.update()
+        return super().eventFilter(widget,event)
 
     def mousePressEvent(self,event):
         if event.button()!=Qt.MouseButton.LeftButton or self.ui.doc._gesture:
@@ -227,6 +267,31 @@ class FramingPad(QWidget):
         return super().event(event)
 
 
+def framing_controls(ui,pad,axis,change):
+    layout=row(gap=8)
+    fields=row(gap=6)
+    for key,name in zip(pad.keys,("X","Y")):
+        spec=(key,name,"蒙版取景 "+name,pad.values.get(key,.5),0.,100.,100.,"%",0)
+        control=ScrubValue(ui,spec,lambda value,k=key:axis(k,value))
+        control.box.setFixedHeight(30)
+        control.box.layout().setContentsMargins(9,0,9,0)
+        control.box.setStyleSheet(f"QWidget#group{{background:{ink.control};border-radius:8px;}}")
+        control.editor.installEventFilter(pad)
+        pad._axes.append(control.editor)
+        fields.addWidget(control.box,1)
+    layout.addLayout(fields,1)
+    reset=tool("scope","重置蒙版内取景",lambda:change(.5,.5,1.),32,18,ink.title)
+    reset.setFixedHeight(30)
+    disabled="255,255,255" if ink.dark else "0,0,0"
+    reset.setStyleSheet(f"QToolButton{{background:{ink.control};border-radius:8px;}}"
+                        f"QToolButton:hover{{background:{ink.hover};}}"
+                        f"QToolButton:pressed{{background:{ink.down};}}"
+                        f"QToolButton:disabled{{background:rgba({disabled},4);}}")
+    layout.addWidget(reset)
+    ui.form.addLayout(layout)
+    return reset
+
+
 def camera_framing(ui,camera,source_aspect):
     shape=camera["shape"]
     mask_aspect={"横向":1.5,"纵向":.72,"原始比例":source_aspect}.get(shape,1.)
@@ -258,14 +323,8 @@ def camera_framing(ui,camera,source_aspect):
     ui.form.addWidget(pad)
     pad.fetch(ui.item,ui.doc.position,ui.values)
     ui.form.addSpacing(9)
-    r=row(gap=8)
-    r.addWidget(pair(ui,*[(key,axis_name,"蒙版取景 "+axis_name,ui.values[key],0,100,100,"%",0)
-                      for key,axis_name in zip(keys,("X","Y"))],axis),1)
-    reset=tool("scope","重置蒙版内取景",lambda:change(.5,.5,1.),32,18)
-    reset.setFixedHeight(30)
+    reset=framing_controls(ui,pad,axis,change)
     reset.setEnabled(any(abs(ui.values[k]-d)>1e-6 for k,d in zip(keys,(.5,.5,1.))))
-    r.addWidget(reset)
-    ui.form.addLayout(r)
     ui.form.addSpacing(10)
 
     def scale(value):

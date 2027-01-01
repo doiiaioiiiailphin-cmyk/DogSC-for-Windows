@@ -17,6 +17,7 @@ files = [
     (str(Path(cv2.data.haarcascades)/'haarcascade_frontalface_alt2.xml'), 'cv2/data'),
     (str(resources/'AppIconMaster.png'), 'Resources'),
     (str(resources/'Support'/'AppreciationCode.jpg'), 'Resources/Support'),
+    (str(resources/'Support'/'FolderArt'), 'Resources/Support/FolderArt'),
     (str(resources/'en.lproj'/'Localizable.strings'), 'Resources/en.lproj'),
     (str(resources/'zh-Hans.lproj'/'Localizable.strings'), 'Resources/zh-Hans.lproj'),
     (str(resources/'Agent'), 'Resources/Agent'),
@@ -27,6 +28,7 @@ files = [
     *[(str(resources/'Support'/'Soundtrack'/name), 'Resources/Support/Soundtrack')
       for name in ('Drift.m4a','Glass.m4a','Sweep.m4a','NightRadio.m4a')],
     (str(root/'studio'/'glyphs.json'), 'studio'),
+    (str(root/'studio'/'project_assets.json'), 'studio'),
     (str(root/'studio'/'inspector_assets.zip'), 'studio'),
     (str(root/'ui_motion.zip'), '.'),
     (str(root/'ui_lessons.zip'), '.'),
@@ -35,6 +37,7 @@ files = [
     (str(root/'engine'/'recorder_core'), 'engine/recorder_core'),
     (str(root/'engine'/'cursor_assets.zip'), 'engine'),
     (str(root/'studio'/'catalog.json'), 'studio'),
+    (str(root/'studio'/'application_tools.json'), 'studio'),
     (str(root/'studio'/'mac_metrics.json'), 'studio'),
     (str(root/'studio'/'agent_metrics.json'), 'studio'),
     (str(root/'studio'/'agent_readouts.zip'), 'studio'),

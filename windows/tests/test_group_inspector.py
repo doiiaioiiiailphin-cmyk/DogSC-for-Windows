@@ -103,6 +103,24 @@ class GroupInspector(unittest.TestCase):
         self.assertEqual(self.ui.title.text(), selection_title(items))
         return self.ui.inputs
 
+    def test_borderless_choice_keeps_accent_with_and_without_hover(self):
+        from studio.theme import ink
+        inputs = self.choose("primary")
+        control = next(w for w in inputs.values()
+                       if isinstance(w, QPushButton) and w.accessibleName() == "背景")
+        QTest.mouseMove(self.ui, QPoint(1, 1))
+        self.process()
+        self.assertEqual(control.property("tint"), ink.action)
+        pixels = control.grab().toImage()
+        self.assertTrue(any(pixels.pixelColor(x, y).name() == ink.action.lower()
+                            for y in range(pixels.height()) for x in range(pixels.width() // 2)))
+        QTest.mouseMove(control, control.rect().center())
+        self.process()
+        self.assertEqual(control.grab().toImage(), pixels)
+        QTest.mouseMove(self.ui, QPoint(1, 1))
+        self.process()
+        self.assertEqual(control.grab().toImage(), pixels)
+
     def test_sections_and_count_by_scope(self):
         sections = {
             "primary": ["画面", "光标", "主轨声音"],

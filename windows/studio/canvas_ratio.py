@@ -111,10 +111,6 @@ class Orientation(ToolRow):
         color = ink.title if selected else ink.secondary
         with QPainter(self) as p:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            if selected:
-                p.setBrush(QColor(ink.raised))
-                p.setPen(QPen(chrome(.055), .65))
-                p.drawRoundedRect(QRectF(.325, .325, self.width() - .65, self.height() - .65), 7, 7)
             p.setFont(font(13, True))
             w = p.fontMetrics().horizontalAdvance(self.text())
             x = (self.width() - w - 19) / 2
@@ -187,6 +183,8 @@ class CanvasRatio(ToolCard):
                          else current in {name for name, _ in PORTRAIT} - {"1:1"})
         self.editing = False
         self.orientation = [Orientation(self, portrait) for portrait in (False, True)]
+        from .segmented import SelectionThumb
+        self.orientation_thumb = SelectionThumb(self)
         self.rows = [RatioRow(self, i) for i in range(8)]
         self.apply = Apply(self, tr("应用"), self.submit)
         self.apply.setGeometry(208, 291, 44, 28)
@@ -237,6 +235,7 @@ class CanvasRatio(ToolCard):
                 self.refresh()
 
     def refresh(self):
+        self.orientation_thumb.choose(self.orientation[int(self.portrait)])
         for i, button in enumerate(self.orientation):
             button.setProperty("selected", self.portrait == bool(i))
             button.update()

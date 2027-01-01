@@ -54,7 +54,7 @@ class RecorderShell(QObject):
 
     def __init__(self, settings: QSettings, resources: Path, recordings: Path, *,
                  recent: Callable, open_file: Callable, completed: Callable, quit_app: Callable,
-                 app_settings: Callable, backend=None):
+                 app_settings: Callable, backend=None, show_library=None):
         super().__init__()
         if backend is None:
             import capture as backend
@@ -73,6 +73,7 @@ class RecorderShell(QObject):
         self.editor_open = False
         self.editor_tour = None
         self.editor_front = None
+        self.show_library = show_library or (lambda: self.open_choice(None))
         self.current_folder = None
         self._take_ownership = None
         self._recovery_source = None
@@ -118,11 +119,18 @@ class RecorderShell(QObject):
         app.aboutToQuit.connect(self._end_services)
 
     def _set_phase(self, phase):
+        was_idle = self.phase in IDLE
         if self.phase == "setup" and phase != "setup":
             self.setup_camera.leave()
         if phase in ("idle","home","review","studio","closed"):
             self.setup_camera.center = None
         self.phase = phase
+        # showEvent isn't delivered when the existing setup bar morphs into
+        # a countdown or recording. Apply and verify before starting capture.
+        if self.bar and was_idle != (phase in IDLE):
+            for panel in (self.bar, self.bar.shortcut, self.bar.guide):
+                if panel and panel.isVisible():
+                    panel.sync_capture_policy()
         self.phase_changed.emit(phase)
         self._set_tick()
 
@@ -157,11 +165,11 @@ class RecorderShell(QObject):
         return ((self.phase not in IDLE and self.phase != "closed") or
                 (self.phase == "home" and bool(getattr(self.home,"opening",False))))
 
-    def exclude(self, widget):
+    def exclude(self, widget, *, enabled=True):
         if QGuiApplication.platformName() != "windows":
             return True
         try:
-            return bool(self.backend.exclude_from_capture(int(widget.winId()), True))
+            return bool(self.backend.exclude_from_capture(int(widget.winId()), enabled))
         except (OSError, RuntimeError, AttributeError):
             return False
 

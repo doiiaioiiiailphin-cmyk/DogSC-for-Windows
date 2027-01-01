@@ -154,6 +154,7 @@ def home(ui):
             bar.addWidget(eye)
             bar.addWidget(label("运镜轨道已隐藏","muted"),1)
             b=lens.quiet("显示","",show)
+            b.setToolTip(tr("显示运镜轨道"))
             identify(b,"editor.inspector.zoom.show-track")
             bar.addWidget(b)
             form.addLayout(bar)

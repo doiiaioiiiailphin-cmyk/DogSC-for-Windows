@@ -6,7 +6,8 @@ from pathlib import Path
 import json
 import traceback
 from PySide6.QtCore import QEventLoop
-from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QFileDialog
+from .app_dialog import Action, decision
 
 from .theme import tr, menu
 from .document import uid, new_clip, clip_at, finish, track, project_for_render, MIN_CLIP
@@ -251,6 +252,7 @@ class EditorOperations:
         elif cmd == "shortcuts":
             if Keys(self, self.settings).exec():
                 self._shortcuts = hotkeys(self.settings)
+                self.refresh_shortcut_hints()
         elif cmd in ("export", "export_selected"):
             from .export_ui import show_export
             return show_export(self,scope=_export_selection(self) if cmd == "export_selected" else None)
@@ -540,9 +542,7 @@ class EditorOperations:
         if not previews:
             return
         options=RecordingImport(self,previews)
-        parent=(self.origin.parent/"media" if self.origin else self.host.data/"imports")
-        if self.origin and parent.resolve().parent!=self.origin.parent.resolve():
-            raise ValueError("素材目录重定向到了工程之外。")
+        parent=recordings.import_directory(self)
         snapshot=deepcopy(self.doc.data)
         options.perform=lambda copy,others,p,c:recordings.prepare(snapshot,previews,parent,copy,others,p,c)
         if not options.exec():
@@ -554,9 +554,7 @@ class EditorOperations:
         if result is None:
             return
         path=recordings.apply(self.doc,result)
-        self.switch("media")
-        self.library._populate()
-        self.library.reveal(path)
+        self.library.reveal_recording(path)
 
     def add_media(self, path, t, destination="", span=None):
         try:
@@ -663,11 +661,8 @@ class EditorOperations:
         if "subtitle" in d.data["locks"]:
             raise ValueError("字幕轨已锁定。")
         existing = [e for e in d.data["effects"] if e["type"] == "subtitle"]
-        if (
-            existing
-            and QMessageBox.question(self, tr("替换字幕"), tr("替换现有字幕？可用撤销恢复。"))
-            != QMessageBox.StandardButton.Yes
-        ):
+        if existing and decision(self,"替换字幕","替换现有字幕？可用撤销恢复。",
+                [Action("cancel","取消","cancel"),Action("replace","替换","primary")])!="replace":
             return
         with d.edit("导入字幕"):
             styles = CAPTION_STYLE | d.data.get("caption_style", {})
@@ -898,6 +893,7 @@ class EditorOperations:
                         style["image"] = relocation[style["image"]]
             d.data = relink(d.data)
         d.saved = result
+        self._autosave_error = ""
         d.revision += 1
         d._coalesce = None
         self.inspector.refresh(True)
@@ -925,6 +921,8 @@ class EditorOperations:
             return
         if not self.doc.dirty:
             self.host.forget_recovery(self.source)
+            self._autosave_error = ""
+            self.header.status.refresh()
             return
         source, origin = self.source, self.origin
         expected = self._saved_signature
@@ -945,18 +943,21 @@ class EditorOperations:
             self._auto_job = None
             if self.is_closed or self.source != source:
                 return
+            self._autosave_error = (str(error) or type(error).__name__) if error is not None else ""
             if signature:
                 self._saved_signature = signature
                 self.doc.saved = snapshot
                 self.sync()
-            if error:
-                self.notify(tr("自动保存失败") + "  " + str(error))
+            else:
+                self.header.status.refresh()
             if not self.doc.dirty:
                 self.host.forget_recovery(source)
             elif self.doc.data != snapshot and not (self._closing or self._manual_save):
                 self.auto_timer.start(300)
 
         self._auto_job = Job(work, complete, lambda e: complete(error=e))
+        self._autosave_error = ""
+        self.header.status.refresh()
 
     def may_close(self):
         self.doc.commit()
@@ -966,20 +967,13 @@ class EditorOperations:
         attempted=bool(self.origin and flag(self.settings, "edit/autosave", True))
         if attempted and self.save_project():
             return True
-        result = QMessageBox.question(
-            self,
-            tr("保存项目"),
-            tr("保存对当前项目的修改？"),
-            QMessageBox.StandardButton.Save
-            | QMessageBox.StandardButton.Discard
-            | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Save,
-        )
-        if result == QMessageBox.StandardButton.Cancel:
-            return False
-        if result == QMessageBox.StandardButton.Save:
+        result=decision(self,"关闭项目前要保存吗？","保存对当前项目的修改？",
+                        [Action("cancel","取消","cancel"),Action("discard","放弃修改","destructive"),
+                         Action("save","保存副本" if attempted else "保存项目","primary")],
+                        item_title=self.doc.data["title"],layout="projectDecision")
+        if result=="save":
             return self.save_project(as_copy=attempted)
-        if result!=QMessageBox.StandardButton.Discard:
+        if result!="discard":
             return False
         self.host.forget_recovery(self.source)
         return True

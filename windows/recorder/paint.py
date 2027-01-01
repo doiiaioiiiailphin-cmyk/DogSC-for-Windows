@@ -11,11 +11,11 @@ import re
 
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtGui import (
-    QColor, QFont, QGuiApplication, QImage, QPainter, QPainterPath, QTransform,
+    QColor, QColorSpace, QFont, QGuiApplication, QImage, QPainter, QPainterPath, QTransform,
 )
 
 from ui_fonts import register_fonts, ui_font
-from ui_popups import configure_tooltips
+from ui_popups import configure_tooltips, menu_highlight
 
 
 def ink(hex_code, alpha=1.0) -> QColor:
@@ -62,7 +62,7 @@ class Palette:
         mode = settings.value("ui/theme", "system")
         self.dark = mode == "dark" or (mode == "system" and
                                        QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark)
-        configure_tooltips(self.dark)
+        configure_tooltips(self.dark,self.language)
         def pair(day, night):
             return "#" + (night if self.dark else day)
         self.page = pair("F2F2F2", "0A0A0A")
@@ -100,10 +100,10 @@ class Palette:
         }}
         QMenu, QComboBox QAbstractItemView {{
             color:{self.title}; background:{self.raised}; border:1px solid {self.divider};
-            padding:5px; selection-color:{self.accent}; selection-background-color:{self.wash};
+            padding:5px; selection-color:white; selection-background-color:{menu_highlight(self.dark)};
         }}
         QMenu::item {{padding:7px 19px; border-radius:5px;}}
-        QMenu::item:selected {{color:{self.accent}; background:{self.wash};}}
+        QMenu::item:selected {{color:white; background:{menu_highlight(self.dark)};}}
         QSlider::groove:horizontal {{ height:4px; background:{self.divider}; border-radius:2px;}}
         QSlider::sub-page:horizontal {{background:{self.accent}; border-radius:2px;}}
         QSlider::handle:horizontal {{background:{self.raised}; width:12px; height:12px;
@@ -209,8 +209,48 @@ def dog_mark(p, x, y, size, palette):
     draw(p, QRectF(x, y, size, size), palette.dark)
 
 
+@lru_cache(maxsize=16)
+def _take_image(key, side):
+    from studio.theme import original_image
+    image = original_image(key, side, 2)
+    srgb = QColorSpace(QColorSpace.NamedColorSpace.SRgb)
+    if image.colorSpace().isValid() and image.colorSpace() != srgb:
+        return image.convertedToColorSpace(srgb)
+    return image
+
+
+@lru_cache(maxsize=12)
+def _take_layers(key, side):
+    # RecorderTakeKey draws the foreground over the plate. SwiftUI applies
+    # RecorderPressFeedback to both individually. Recover the antialiased
+    # foreground coverage from the two colours in the original 2x artwork.
+    image = _take_image(key, side)
+    surface = image.copy()
+    mark = QImage(image.size(), QImage.Format.Format_ARGB32_Premultiplied)
+    mark.fill(Qt.GlobalColor.transparent)
+    cx, cy = image.width()//2, image.height()//2
+    base = image.pixelColor(10, cy)
+    symbol = image.pixelColor(cx, cy)
+    # The glyphs use white on blue or navy on light blue. Red gives the
+    # full contrast in light mode and blue gives it in dark mode.
+    channel = QColor.red if symbol.red() > base.red() else QColor.blue
+    start = channel(base)
+    span = channel(symbol) - start
+    if not span:
+        return image, mark
+    for y in range(cy-21, cy+21):
+        for x in range(cx-21, cx+21):
+            amount = (channel(image.pixelColor(x, y)) - start) / span
+            if amount <= 0:
+                continue
+            surface.setPixelColor(x, y, base)
+            symbol.setAlphaF(min(1., amount))
+            mark.setPixelColor(x, y, symbol)
+    return surface, mark
+
+
 def take_key(p, cx, cy, stopping=False, preview=False, hovered=False, dark=False, disabled=False):
-    from studio.theme import color_artwork, original_image
+    from studio.theme import original_image
     state = "stop" if stopping else "preview" if preview else "ready"
     side = 36 if stopping else 38
     scheme = "dark" if dark else "light"
@@ -218,16 +258,19 @@ def take_key(p, cx, cy, stopping=False, preview=False, hovered=False, dark=False
     if disabled and state == "ready":
         key = f"take.disabled.{scheme}"
     rect = QRectF(cx-side/2, cy-side/2, side, side)
-    if state != "ready":
-        color_artwork(p, key, rect, side)
-        return
     # RecorderViews.swift:501–502 centres 19 pt and 10 pt circles together.
     # The 1x SwiftUI capture rounds their origins in opposite directions.
     # Use the same native view at 2x where both diameters are even.
     p.save()
     try:
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        p.drawImage(rect, original_image(key, side, 2))
+        if disabled:
+            p.drawImage(rect, original_image(key, side, 2))
+        elif p.opacity() < 1.:
+            for layer in _take_layers(key, side):
+                p.drawImage(rect, layer)
+        else:
+            p.drawImage(rect, _take_image(key, side))
     finally:
         p.restore()
 

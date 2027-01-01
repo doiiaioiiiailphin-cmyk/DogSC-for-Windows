@@ -405,7 +405,7 @@ class Setup(QWidget):
         self.copy = button("复制接入说明", self.copied, "duplicate", size=13)
         self.copy.setParent(self)
         self.copy.setObjectName("assistant.instructions")
-        self.copy.setToolTip(tr("把说明发给支持 MCP 的助手，连接当前剪辑台。"))
+        self.copy.setToolTip(tr("把说明发给支持 MCP 的助手，即可连接 DogSC。"))
         self.copy.setStyleSheet("QPushButton{padding:0 5px;font-size:11px;border-radius:7px;"
             f"color:{ink.secondary};background:{'#1C1C1C' if ink.dark else '#F4F4F4'};}}"
             f"QPushButton:hover{{background:{ink.hover};}}")

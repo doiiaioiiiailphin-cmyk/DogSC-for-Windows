@@ -253,6 +253,7 @@ class StudioInputMenu(EditorPopover):
         super().__init__(anchor,EditorActionMenu(title,items),edge=edge)
         self.topic = topic
         self.setObjectName("recorder.menu."+topic)
+        self.readable_at_rest = topic in ("save", "system_audio", "microphone")
         self.dismissed.connect(lambda:shell.menu_closed(self))
 
     def open(self):
@@ -726,7 +727,7 @@ class Menu(Surface,_CameraBeauty):
             if sh.mode != "window":
                 enabled = sh.can_filter_desktop()
                 self._switch("hide_desktop",t("隐藏桌面文件","Hide Desktop Files")).require_support(enabled)
-                self._switch("hide_taskbar",t("隐藏 Dock","Hide Dock")).require_support(enabled)
+                self._switch("hide_taskbar",t("隐藏任务栏","Hide Taskbar")).require_support(enabled)
         self._switch("open_editor", t("录完直接进入剪辑台", "Open editor after recording"))
         if self.prefs.get("last_pending"):
             self._rule()
@@ -910,7 +911,7 @@ class Menu(Surface,_CameraBeauty):
         if getattr(sh.target,"mode","display") in ("display","region"):
             enabled = sh.can_filter_desktop(live=True)
             for key,title in (("hide_desktop",t("录制画面中隐藏桌面文件","Hide desktop files in recording")),
-                              ("hide_taskbar",t("录制画面中隐藏 Dock","Hide Dock in Recording"))):
+                              ("hide_taskbar",t("录制画面中隐藏任务栏","Hide Taskbar in Recording"))):
                 action = self._action(title, "", lambda k=key: self.perform(lambda:sh.update_desktop_filter(k)),
                                       name=key, trailing="check" if self.prefs.get(key) else "")
                 action.setEnabled(enabled)

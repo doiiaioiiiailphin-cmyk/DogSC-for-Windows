@@ -17,7 +17,7 @@ import traceback
 
 from PySide6.QtCore import QObject, QSettings, QTimer, QLocale
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import QApplication, QMessageBox, QFileDialog
+from PySide6.QtWidgets import QApplication, QFileDialog
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from recorder import RecorderShell
@@ -29,9 +29,9 @@ from studio.document import Document, clamp
 from studio.editor import Editor
 from studio.theme import configure, ink, font, tr
 
-VERSION = "0.4.3"
-BUILD_NUMBER = "28"
-UPSTREAM = "f57b46968b81fbf4bed287fe6e5ee68eb65639bc"
+VERSION = "0.4.4"
+BUILD_NUMBER = "29"
+UPSTREAM = "81b45fb3f5818812ffa73ea0c754b34aabda4469"
 
 
 def resources_dir():
@@ -84,11 +84,22 @@ class Host(QObject):
         self.app.setWindowIcon(QIcon(QPixmap.fromImage(shell)) if not shell.isNull() else self.icon)
         self.app.setQuitOnLastWindowClosed(False)
         self.editor = None
+        from studio.projects import Index
+        self.index = Index(self)
+        self.project_window = self.stage = None
+        self.project_restyle = QTimer(self, singleShot=True, interval=150)
+        self.project_restyle.timeout.connect(self._refresh_project_windows)
+        self.switching = False
+        self.return_bar = False
         self.editors = {}
         self.busy = False
         self.quitting = False
+        self.quit_wait = QTimer(self, singleShot=True, interval=40)
+        self.quit_wait.timeout.connect(self.quit_app)
+        self.quit_deadline = 0.
         self.back = "home"
         self.bridge = None
+        self.application_bridge = None
         self.server = None
         self.sockets = {}
         self.recordings = Path(recordings or projects())
@@ -108,13 +119,14 @@ class Host(QObject):
             completed=self.completed,
             quit_app=self.quit_app,
             app_settings=self.app_settings,
+            show_library=self.show_library,
         )
         self.shell.appearance_changed.connect(self.appearance)
         self.shell.editor_tour = self.replay_editor_tour
         self.shell.editor_front = self.raise_editor
         self.status = None
         from recorder.settings import start_updates
-        start_updates(self.shell)
+        start_updates(self.shell).can_install = self.ready_for_update
         self.shell.editor_shortcuts = lambda:hotkeys(self.settings)
         self._delete_old_audio()
 
@@ -135,13 +147,13 @@ class Host(QObject):
         except OSError:
             logging.exception("Mix cache maintenance")
 
-    def instance(self, path=None):
+    def instance(self, path=None, library=False):
         name = "DogSC-Windows-" + jobs.fingerprint(str(self.data).casefold())[:24]
         socket = QLocalSocket()
         socket.connectToServer(name)
         if socket.waitForConnected(400):
             socket.write(
-                json.dumps({"open": str(path) if path else None}, ensure_ascii=False).encode("utf8") + b"\n"
+                json.dumps({"open": str(path) if path else None, "library":library}, ensure_ascii=False).encode("utf8") + b"\n"
             )
             socket.flush()
             socket.waitForBytesWritten(550)
@@ -175,10 +187,15 @@ class Host(QObject):
             s.abort()
         elif b"\n" in buf:
             try:
-                path = json.loads(bytes(buf).split(b"\n", 1)[0]).get("open")
+                request = json.loads(bytes(buf).split(b"\n", 1)[0])
+                path = request.get("open")
                 if path and isinstance(path, str) and Path(path).exists() and not self.shell.is_busy():
                     QTimer.singleShot(0, self, lambda: self.open_file(Path(path)))
-                elif self.editor:
+                elif request.get("library") is True:
+                    self.show_library()
+                elif self.project_window:
+                    self.project_window.front()
+                elif self.editor or self.stage:
                     self.raise_editor()
                 elif not self.shell.is_busy():
                     self.shell.show_home()
@@ -186,7 +203,8 @@ class Host(QObject):
                 logging.warning("Invalid local open request")
             s.disconnectFromServer()
 
-    def start(self, path=None, bar=False):
+    def start(self, path=None, bar=False, library=False):
+        self.update_bridge()
         if self.status is None:
             from recorder.status import StatusItem
             self.status = StatusItem(self)
@@ -199,6 +217,10 @@ class Host(QObject):
             self.shell.prefs.set("introduced", True)
             self.shell.start()
             self.shell.show_bar()
+        elif library:
+            self.shell.prefs.set("introduced", True)
+            self.shell.start()
+            self.show_library()
         else:
             self.shell.start()
 
@@ -220,9 +242,13 @@ class Host(QObject):
         return [Path(p) for p in self._get_json("history/recent", []) if p]
 
     def remove_recent(self, path):
+        if not Path(path).exists():
+            self.index.forget(path)
+            self.settings.remove("positions/" + jobs.fingerprint(str(path).casefold()))
         self._write_recent([p for p in self.recent() if p != path])
 
     def remember(self, path):
+        self.index.remember(path)
         self._write_recent([path] + [p for p in self.recent() if p != path])
 
     def _recovery_file(self, source):
@@ -258,19 +284,24 @@ class Host(QObject):
             saved = storage._read(file)
             if saved.get("source") != str(source) or file.stat().st_mtime_ns < source.stat().st_mtime_ns:
                 return
-            if (
-                QMessageBox.question(self.editor, tr("恢复项目"), tr("上次编辑未正常结束，恢复暂存的修改？"))
-                == QMessageBox.StandardButton.Yes
-            ):
+            from studio.app_dialog import Action, decision
+            answer=decision(self.project_window or self.stage or self.editor, "恢复项目", "上次编辑未正常结束，恢复暂存的修改？",
+                            [Action("discard","放弃修改","destructive"), Action("recover","恢复","primary")])
+            if answer=="recover":
                 restored = Document(saved["edit"])
                 doc.data = restored.data
                 doc.position = clamp(float(saved["position"]), 0.0, doc.duration)
-            else:
+            elif answer=="discard":
                 self.forget_recovery(source)
+            else:
+                return False
         except Exception as exc:
             alerts(self.editor, "恢复失败", exc)
 
     def raise_editor(self):
+        if self.stage:
+            self.stage.front()
+            return
         if self.editor:
             if self.editor.isMinimized():
                 self.editor.showNormal()
@@ -287,16 +318,59 @@ class Host(QObject):
         guide.restart()
         return True
 
-    def open_file(self, path=None, position=None):
-        if self.busy or self.quitting:
+    def project_available(self):
+        return not (self.busy or self.quitting or self.shell.is_busy() or self.shell.dialog
+                    or self.app.activeModalWidget() or getattr(self.editor, "_closing", False)
+                    or getattr(getattr(self.editor, "_export_dialog", None), "task", None)
+                    or getattr(getattr(self.editor, "voiceover", None), "active", False)
+                    or getattr(self.editor, "_manual_save", False))
+
+    def show_library(self, create=False):
+        if self.switching or not self.project_available():
+            return False
+        if not self.project_window:
+            from studio.project_library import Library
+            self.project_window = Library(self)
+            self.return_bar = self.shell.phase == "setup"
+            if self.return_bar:
+                self.shell.hide_bar()
+        if self.editor:
+            self.editor.monitor.pause()
+            self.capture_position(self.editor)
+        self.project_window.front()
+        if create and not self.project_window.sheet:
+            self.project_window.new_project()
+        return True
+
+    def capture_position(self, window):
+        if not Path(window.source).is_file():
+            return
+        self.settings.setValue("positions/" + jobs.fingerprint(str(window.source).casefold()),window.doc.position)
+        if Path(window.source).name.casefold()=="project.json":
+            self.index.position(Path(window.source), {"edit":window.doc.data}, window.doc.position)
+
+    def return_to_recorder(self):
+        if self.project_window:
+            self.project_window.front()
+        elif self.back == "bar":
+            self.shell.show_bar()
+        else:
+            self.shell.show_home()
+
+    def open_file(self, path=None, position=None, *, reload=False, _switch=False):
+        if self.busy or self.quitting or (self.switching and not _switch) or getattr(self.bridge,"confirming",False):
+            return False
+        if self.project_window and self.project_window.sheet:
             return False
         if not path:
-            last = self.settings.value("history/last_folder", str(self.recordings))
-            selected, _ = QFileDialog.getOpenFileName(self.editor, tr("打开项目…"), last, media.OPEN_FILTER)
+            last = str(self.recordings) if self.project_window else self.settings.value("history/last_folder", str(self.recordings))
+            filters = "DogSC (project.json *.dogscproject *.silkyproject)" if self.project_window else media.OPEN_FILTER
+            selected, _ = QFileDialog.getOpenFileName(self.project_window or self.stage or self.editor,
+                                                      tr("打开项目" if self.project_window else "打开项目…"), last, filters)
             if not selected:
                 return False
             path = Path(selected)
-        home = self.shell.home if self.shell.phase == "home" and not self.editor else None
+        home = self.shell.home if self.shell.phase == "home" and not (self.editor or self.project_window) else None
         if home is not None and not home.isVisible():
             home = None
         self.busy = True
@@ -304,15 +378,18 @@ class Host(QObject):
             source = Path(path).resolve()
             if source.is_dir():
                 source = source / "project.json"
-            if self.editor and source == self.editor.source:
-                if position is not None:
+            current = self.editor or self.stage
+            if not reload and current and source == current.source:
+                if position is not None and self.editor:
                     self.editor.monitor.seek(position)
+                if self.project_window:
+                    self.project_window.close()
                 self.shell.hide_bar()
                 self.raise_editor()
                 return True
             if not source.exists():
                 raise FileNotFoundError(str(source))
-            if not self.editor:
+            if not current:
                 self.back = "home" if self.shell.phase in ("home", "intro") else "bar"
             def load_project(progress, cancel):
                 data, original, notes=storage.load(source)
@@ -322,27 +399,40 @@ class Host(QObject):
                     notes.extend(prepare_project_motion(data,self.resources,self.cache_dir,progress=progress,cancel=cancel))
                 return (data,original,notes) if not cancel() else None
             result = (home.run_open(load_project) if home is not None else
-                      Progress.run(self.editor, tr("打开项目"), load_project))
+                      Progress.run(self.project_window or current, tr("打开项目"), load_project))
             if not result:
                 return False
             data, origin, notice = result
             doc = Document(data)
             key = "positions/" + jobs.fingerprint(str(source).casefold())
+            last = self.settings.value(key, 0.0, type=float)
+            if self.index.details(source).get("identity"):
+                last = self.index.position(source, {"edit":data})
             doc.position = clamp(
-                position if position is not None else self.settings.value(key, 0.0, type=float),
+                position if position is not None else last,
                 0.0,
                 doc.duration,
             )
-            self._restore_if_needed(source, doc)
+            if not data.get("awaiting_first_import") and self._restore_if_needed(source, doc) is False:
+                return False
             if self.editor:
                 if not self.editor.close():
                     return False
+            if self.stage:
+                self.stage.close()
+            if self.project_window:
+                self.project_window.close()
             self.shell.hide_bar()
             self.shell.editor_open = True
-            self.editor = Editor(self, doc, origin, source)
-            self.editor.closed.connect(self._editor_closed)
+            if data.get("awaiting_first_import"):
+                from studio.project_widgets import ImportStage
+                self.stage = ImportStage(self,doc,origin,source)
+            else:
+                self.editor = Editor(self, doc, origin, source)
+                self.editor.closed.connect(self._editor_closed)
             self.raise_editor()
-            self.editor.timeline.ensure_visible()
+            if self.editor:
+                self.editor.timeline.ensure_visible()
             self.settings.setValue("history/last_folder", str(source.parent))
             self.remember(source)
             self.update_bridge()
@@ -355,7 +445,7 @@ class Host(QObject):
                 home.failed_open(Path(path), exc)
                 return False
             alerts(self.editor, "无法打开项目", exc)
-            if not self.editor and not self.shell.is_busy():
+            if not (self.editor or self.stage or self.project_window) and not self.shell.is_busy():
                 self.shell.editor_open = False
                 self.shell.show_home()
             return False
@@ -383,19 +473,14 @@ class Host(QObject):
         return True
 
     def _editor_closed(self, window):
-        self.settings.setValue(
-            "positions/" + jobs.fingerprint(str(window.source).casefold()), window.doc.position
-        )
+        self.capture_position(window)
         if self.editor is window:
             self.editor = None
             self.shell.editor_open = False
         window.deleteLater()
         self.update_bridge()
         if not self.busy and not self.quitting and not self.shell.is_busy():
-            if self.back == "bar":
-                self.shell.show_bar()
-            else:
-                self.shell.show_home()
+            self.return_to_recorder()
 
     def home(self):
         self.back = "home"
@@ -405,7 +490,7 @@ class Host(QObject):
             self.shell.show_home()
 
     def toggle_record(self):
-        self.shell.toggle_bar(editor_open=self.editor is not None)
+        self.shell.toggle_bar(editor_open=self.editor is not None or self.stage is not None)
 
     def show_settings(self):
         self.shell.show_settings()
@@ -436,6 +521,17 @@ class Host(QObject):
         if self.editor and getattr(dlg,"cleared_current",False):
             self.editor.background_export.disarm()
 
+    def _refresh_project_windows(self):
+        if self.quitting:
+            return
+        for window in (self.stage,self.project_window):
+            if not window or window.appearance==(ink.dark,ink.language):
+                continue
+            if self.busy or self.switching or getattr(window.sheet,"busy",False) or self.app.activeModalWidget():
+                self.project_restyle.start()
+                return
+            window.refresh_appearance()
+
     def appearance(self):
         self.app.setProperty("dogsc.reducedMotion",self.settings.value("ui/reduced_motion",False,type=bool))
         previous = (ink.dark, ink.language)
@@ -444,6 +540,8 @@ class Host(QObject):
             self.settings.value("ui/language", "zh"),
             self.settings.value("ui/theme", "system"),
         )
+        if self.project_window or self.stage:
+            self._refresh_project_windows()
         if not self.editor:
             return
         if previous == (ink.dark, ink.language):
@@ -479,7 +577,20 @@ class Host(QObject):
             self.busy = False
 
     def update_bridge(self, *, report_failure=False):
-        enabled = self.editor is not None and flag(self.settings, "ai/mcp", False)
+        active = not self.quitting and flag(self.settings, "ai/mcp", False)
+        if self.application_bridge and not active:
+            self.application_bridge.close()
+            self.application_bridge = None
+        if active and not self.application_bridge:
+            from studio.assistant import Bridge
+            from studio.project_commands import perform
+            try:
+                self.application_bridge = Bridge(self, self.data, lambda n,p:perform(self,n,p), scope="application")
+            except OSError:
+                logging.exception("Starting application bridge")
+                if report_failure:
+                    raise
+        enabled = self.editor is not None and active
         if self.bridge:
             if enabled and self.bridge.editor is self.editor and self.bridge.server.isListening():
                 return
@@ -489,24 +600,56 @@ class Host(QObject):
             from studio.assistant import Bridge
 
             try:
-                self.bridge = Bridge(self.editor, self.data)
+                self.bridge = Bridge(self.editor, self.data, scope="editor")
             except OSError:
                 # A local pipe or state-file error must not reject an open project.
                 logging.exception("Starting editor bridge")
                 if report_failure:
                     raise
 
+    def pending_changes(self):
+        return (self.busy or self.switching or getattr(self.bridge, "confirming", False)
+                or getattr(self.application_bridge, "confirming", False)
+                or getattr(getattr(self.project_window, "sheet", None), "busy", False)
+                or getattr(self.editor, "_manual_save", False))
+
+    def ready_for_update(self):
+        return not (self.pending_changes() or self.shell.is_busy() or self.quitting
+                    or getattr(self.editor, "_export_dialog", None)
+                    or getattr(self.editor, "_closing", False))
+
     def quit_app(self):
         if self.quitting:
             return
+        if getattr(getattr(self.editor, "_export_dialog", None), "task", None):
+            self.editor.notify(tr("请先完成当前项目的打开、保存或导出操作。"))
+            return
+        if self.pending_changes():
+            now = time.monotonic()
+            if not self.quit_deadline:
+                self.quit_deadline = now + 8.
+            if now < self.quit_deadline:
+                self.quit_wait.start()
+            else:
+                self.quit_deadline = 0.
+                if self.editor:
+                    self.editor.notify(tr("请先完成当前项目的打开、保存或导出操作。"))
+            return
+        self.quit_wait.stop()
+        self.quit_deadline = 0.
         self.quitting = True
         try:
             if self.editor and not self.editor.close():
+                return
+            if self.stage and not self.stage.close():
+                return
+            if self.project_window and not self.project_window.close():
                 return
             if not self.shell.shutdown():
                 return
             if self.server:
                 self.server.close()
+            self.update_bridge()
             self.settings.sync()
             self.app.quit()
         finally:
@@ -518,6 +661,7 @@ def main():
     parser.add_argument("path", nargs="?", type=Path)
     parser.add_argument("--data-dir", type=Path)
     parser.add_argument("--bar", action="store_true")
+    parser.add_argument("--library", action="store_true")
     parser.add_argument("--mcp", action="store_true")
     parser.add_argument("--version", action="version", version=VERSION)
     args = parser.parse_args()
@@ -549,10 +693,10 @@ def main():
     sys.excepthook = exception_hook
     host = Host(app, data)
     path = args.path.resolve() if args.path else None
-    if not host.instance(path):
+    if not host.instance(path, args.library):
         host.shell.shutdown()
         return 0
-    QTimer.singleShot(0, lambda: host.start(path, args.bar))
+    QTimer.singleShot(0, lambda: host.start(path, args.bar, args.library))
     try:
         return app.exec()
     finally:

@@ -139,6 +139,9 @@ class Renderer:
         length = float(project.get("duration", 0))
         self.geometry = empty()
         t, clip, style, layers, screen_alpha, source = scene(project,t,width,height)
+        camera = clip.get("camera") if clip and style["camera_visible"] else ""
+        if camera and getattr(self.media, "parallel_camera", False):
+            self.media.prepare_camera(camera, stamp(clip, "camera", source))
         effects = project.get("effects", ())
         pose = None
         layout = None
@@ -202,7 +205,6 @@ class Renderer:
                         run(canvas,style["_scene"],t,depth=True)
             else:
                 canvas = self.backdrop.draw(style, self.media, t, width, height, frame)
-        camera = clip.get("camera") if clip and style["camera_visible"] else ""
         if layers or camera or style["opening"] != "none":
             from .overlays import composite_layers
             composite_layers(canvas, self, style, layers, t, camera, stamp(clip, "camera", source),

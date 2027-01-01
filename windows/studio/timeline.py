@@ -136,22 +136,24 @@ def rim(p, r, radius, color, width):
     p.strokePath(rounded_path(r.adjusted(d,d,-d,-d),max(0.,radius-d)),QPen(QColor(color),2*d))
 
 
-def grips(p, frame, primary, film):
+def grips(p, frame, primary, film, *, hovered=False):
     # TimelineDrawingView.outline and TimelineTrimGrip.
+    inside = frame.width() >= 36
+    if hovered and not inside:
+        return
     area = face(frame)
     radius = min(CORNER,area.width()/3)
-    if film:
+    if film and not hovered:
         rim(p,area,radius,ink.action,1.2)
         if area.width() > 8:
             rim(p,area.adjusted(1.2,1.2,-1.2,-1.2),max(0.,radius-1.2),tone(ink.inverse,.94),.9)
-    inside = frame.width() >= 36
     height = min(30.,max(1.,area.height()-5)) if inside else min(area.height()*.75,30 if primary else 22)
     length = min(13.,max(2.,height*.44))
     for x in (area.left() if inside else area.left()-7, area.right()-7 if inside else area.right()):
         strip = QRectF(x,area.center().y()-height/2,7.,height)
         pill(p,strip,ink.action,3.5)
-        if film or not inside:
-            rim(p,strip,3.5,tone(ink.inverse,.94),.8)
+        if film or not inside or hovered:
+            rim(p,strip,3.5,tone(ink.inverse,.92),.8)
         pill(p,QRectF(x+2.7,area.center().y()-length/2,1.6,length),ink.inverse,.8)
 
 
@@ -202,6 +204,8 @@ class Timeline(QWidget):
         self._film_fade = Motion(self,"crossfade",lambda _:self.update())
         self._header_hot = {name:Motion(self,"micro",lambda _:self.update()) for name in ("tracks","fold")}
         self._clip_hot = {}
+        self._lane_hot = {}
+        self._lane_button = self._lane_pressed = None
         self.hover_enabled = True
         self.hover_x = None
         self.hover_lane = None
@@ -275,30 +279,49 @@ class Timeline(QWidget):
     def _header_hover(self,point):
         center=18+(self.ruler_height-18)/2
         for name,animation in self._header_hot.items():
-            x=8.5 if name=="tracks" else self.gutter-28 if self.show_tracks else self.gutter/2-11
+            x=8.5 if name=="tracks" else self.gutter-28 if self.show_tracks else (self.gutter+2.5)/2-11
             on=bool(point is not None and QRectF(x,center-11,22,22).contains(point)
                     and (name!="tracks" or self.show_tracks))
             if animation.end!=float(on):
                 animation.play(float(on))
 
     def _clip_hover(self,ident):
-        if self.hover_item==ident:
-            return
-        old=self._clip_hot.get(self.hover_item)
+        self._change_hover(self._clip_hot,self.hover_item,ident,"contact")
         self.hover_item=ident
+
+    def _change_hover(self,animations,previous,ident,curve):
+        if previous==ident:
+            return
+        old=animations.get(previous)
         if old:
             old.play(0.)
         if ident is None:
             return
-        if ident not in self._clip_hot:
-            motion=Motion(self,"contact",lambda _:self.update())
-            self._clip_hot[ident]=motion
+        if ident not in animations:
+            motion=Motion(self,curve,lambda _:self.update())
+            animations[ident]=motion
             def retire():
-                if motion.end==0. and self._clip_hot.get(ident) is motion:
-                    self._clip_hot.pop(ident)
+                if motion.end==0. and animations.get(ident) is motion:
+                    animations.pop(ident)
                     motion.deleteLater()
             motion.finished.connect(retire)
-        self._clip_hot[ident].play()
+        animations[ident].play()
+
+    @staticmethod
+    def _lane_identity(row):
+        # Layers and audio lanes can share a track type. A packed lane
+        # has just one label, owned by its first row.
+        return row.key,row.layer,row.audio_lane,row.group
+
+    @staticmethod
+    def _lane_control(action,row):
+        if row is not None and action in ("lock","eye"):
+            return (action,*Timeline._lane_identity(row))
+        return None
+
+    def _lane_hover(self,control):
+        self._change_hover(self._lane_hot,self._lane_button,control,"micro")
+        self._lane_button=control
 
     @property
     def left(self):
@@ -1151,27 +1174,29 @@ class Timeline(QWidget):
             glyph(p,name,rect,color)
         if self.show_tracks:
             header_icon(QRectF(12.5,center-7,14,14),"tracks","timeline.stack")
-            p.setFont(label_font(p,11.5,bold=True))
+            p.setFont(label_font(p,11.5))
             p.setPen(QColor(ink.secondary))
             p.drawText(QRectF(34,18,self.gutter-62,height-18),LEFT,tr("轨道"))
-        header_icon(QRectF(self.gutter-24 if self.show_tracks else self.gutter/2-7,center-7,14,14),
+        header_icon(QRectF(self.gutter-24 if self.show_tracks else (self.gutter+2.5)/2-7,center-7,14,14),
                     "fold","timeline.left" if self.show_tracks else "timeline.right")
 
     def _title(self,p,key,cy,row):
         row.label_y=cy
         text,name = row.label(TRACK_NAMES[key])
         locked = row.lock(self.doc) in self.doc.data["locks"]
+        hovered = self.hover_lane==self._lane_identity(row)
         if row.group:
-            glyph(p,"timeline.right" if row.collapsed else "timeline.down",QRectF(2,cy-5,10,10),ink.mark)
+            glyph(p,"timeline.right" if row.collapsed else "timeline.down",QRectF(2,cy-5,10,10),
+                  ink.title if hovered else ink.mark)
         glyph(p,"timeline.locked" if locked and not self.show_tracks else name,
               QRectF(12 if self.show_tracks else 18.5,cy-7.5,15,15),ink.focus if locked and not self.show_tracks else ink.body)
         if not self.show_tracks:
             return
         text=tr(text)
         maximum=self.gutter-(34 if key=="camera_sync" else 53 if row.collapsed else 78)
-        p.setFont(label_font(p,11.5,bold=True))
+        p.setFont(label_font(p,11.5,bold=key=="screen"))
         if p.fontMetrics().horizontalAdvance(text)>maximum:
-            p.setFont(label_font(p,10.,bold=True))
+            p.setFont(label_font(p,10.,bold=key=="screen"))
         p.setPen(QColor(ink.title))
         p.drawText(QRectF(31,cy-11,maximum,22),LEFT,p.fontMetrics().elidedText(text,Qt.TextElideMode.ElideRight,maximum))
         if key=="camera_sync":
@@ -1183,12 +1208,22 @@ class Timeline(QWidget):
         if key!="key":
             lock_ink = QColor(ink.focus if locked else ink.secondary)
             if not locked:
-                lock_ink.setAlphaF(1. if self.hover_lane==key else .74)
+                lock_ink.setAlphaF(1. if hovered else .74)
             glyph(p,"timeline.locked" if locked else "timeline.unlocked",QRectF(self.gutter-42,cy-7,14,14),lock_ink)
         state = "eyeOff" if key=="screen" and self.show_wave else "eye"
         if key in AUDIO_LANES:
             state = "mute" if row.entries and all(e.get("muted") for e in row.entries) else "sound"
         glyph(p,"timeline."+state,QRectF(self.gutter-22.5,cy-7.5,15,15),ink.secondary)
+        # EditorTimelineLaneLabel uses a separate 20 x 22 toolbar button
+        # for each action, including in a lane with multiple packed rows.
+        for action,x in (("lock",self.gutter-45),("eye",self.gutter-25)):
+            control=self._lane_control(action,row)
+            hover=self._lane_hot.get(control)
+            if not hover:
+                continue
+            pressed=self._lane_pressed==control==self._lane_button
+            opacity=.12 if pressed else .07*clamp(hover.current,0.,1.)
+            pill(p,QRectF(x,cy-11,20,22),tone("#FFFFFF" if ink.dark else "#000000",opacity),9)
 
     def _draw_item(self,p,key,e,i,frame):
         selected = e["id"] in self.doc.selection
@@ -1258,10 +1293,18 @@ class Timeline(QWidget):
             self._film_badges(p,e,view)
         else:
             self._post_label(p,key,e,view,selected)
-        if not selected and (hot:=self._clip_hot.get(e["id"])):
+        hot=None if selected else self._clip_hot.get(e["id"])
+        if hot:
             p.fillPath(path,tone("#FFFFFF" if key=="screen" or ink.dark else "#000000",
                                  .065*clamp(hot.current,0.,1.)))
         p.restore()
+        if hot:
+            # EditorTimelineClipSelectionChrome draws only the two inside
+            # trim handles on hover. The film outline belongs to selection.
+            p.save()
+            p.setOpacity(p.opacity()*.72*clamp(hot.current,0.,1.))
+            grips(p,frame,key=="screen",key in ("screen","sticker"),hovered=True)
+            p.restore()
 
     def _film_badges(self,p,item,view):
         # EditorTimelineOverlayTracks.filmBadge and TimelineFilmBadge.
@@ -1545,11 +1588,16 @@ class Timeline(QWidget):
     def _outside_grip(self,point):
         if not self.ruler_height<=point.y()<self.height()-self.overview_height:
             return None,None
-        if len(self.doc.selection)!=1:
+        # EditorKeyboardTimeline.grip exposes outside handles while the
+        # short hint is hovered, before it has been selected.
+        selected=self.doc.selection[0] if len(self.doc.selection)==1 else None
+        hovered=self.hover_item if self.keys_expanded and point.y()<self.ruler_height+self.key_height else None
+        if selected is None and hovered is None:
             return None,None
-        selected=self.doc.selection[0]
-        for r,e in self.slots:
-            if e["id"]!=selected or r.width()>=36 or track(e)=="marker" or self.doc.locked(e):
+        for r,e in reversed(self.slots):
+            if e["id"]!=selected and not (e["id"]==hovered and e.get("type")=="key"):
+                continue
+            if r.width()>=36 or track(e)=="marker" or self.doc.locked(e):
                 continue
             height=min(r.height()*.75,30 if track(e)=="screen" else 22)
             if abs(point.y()-r.center().y())<=height/2:
@@ -1693,6 +1741,9 @@ class Timeline(QWidget):
         row=self._row_at(pos)
         if x<self.gutter:
             action,row=label_control(self,pos)
+            if ev.button()==Qt.MouseButton.LeftButton:
+                self._lane_pressed=self._lane_control(action,row)
+                self._lane_hover(self._lane_pressed)
             if action=="tracks":
                 self.track_menu(ev.globalPosition().toPoint())
             elif action=="names":
@@ -1869,11 +1920,13 @@ class Timeline(QWidget):
         t = self.at(x)
         if not self.drag:
             self._header_hover(pos)
+            action,label_row=label_control(self,pos)
+            self._lane_hover(self._lane_control(action,label_row))
             self.hover_overview = (y >= self.height()-self.overview_height
                                    and self.left<=x<=self.left+self.span)
             row=self._row_at(pos)
             self.hover_lane = ("more" if row and row.more and self.left<=x<=self.left+self.span
-                               else row.key if row and x<self.gutter and not row.more else None)
+                               else self._lane_identity(label_row) if label_row else None)
             self.hover_track = row.key if row and x>=self.gutter else None
             self.hover_x = x if y < self.height() - self.overview_height and x >= self.gutter else None
             if self.hover_overview:
@@ -1987,6 +2040,9 @@ class Timeline(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, ev):
+        if self._lane_pressed is not None:
+            self._lane_pressed=None
+            self.update()
         if self.sync_lane.release(ev):
             return
         if self.drag:
@@ -2175,6 +2231,8 @@ class Timeline(QWidget):
         ev.accept()
 
     def leaveEvent(self, ev):
+        self._lane_hover(None)
+        self._lane_pressed=None
         self.hover_track = None
         self.hover_x = self.hover_lane = None
         self._clip_hover(None)

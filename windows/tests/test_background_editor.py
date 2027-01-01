@@ -48,8 +48,13 @@ class IdleEditor(unittest.TestCase):
                 w.monitor.skim(1.)
                 w.header.options.click()
                 prefs=w._export_preferences
+                # Ready must propagate on the scheduler tick, independently
+                # of the toolbar timer and the popover's refresh interval.
+                w.header.options.clock.stop()
                 self.assertTrue(until(lambda:controller.progress>0,15),controller.error)
                 self.assertTrue(until(lambda:controller.ready,22),controller.error)
+                self.assertEqual(w.header.options.text(),tr("成片就绪"))
+                w.header.options.clock.start()
                 self.assertTrue(until(lambda:prefs.status.text()==tr("成片已就绪")))
                 self.assertEqual(w.header.options.text(),tr("成片就绪"))
                 movie=controller._ready_path

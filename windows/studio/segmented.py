@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from time import monotonic
-from PySide6.QtCore import Qt, QRectF, QAbstractAnimation
+from PySide6.QtCore import Qt, QRectF, QAbstractAnimation, QEvent
 from PySide6.QtGui import QColor, QPainter, QFont, QFontMetrics
 from PySide6.QtWidgets import QWidget, QPushButton, QButtonGroup, QSizePolicy
 
@@ -11,6 +11,51 @@ from ui_segment import thumb, track
 from engine.drawing import shaped
 from .theme import ink, row, tr, glyph
 from .measured_text import draw_line,measured_line
+
+
+class SelectionThumb(QWidget):
+    """A single SwiftUI thumb behind existing icon buttons, keyed to the selection."""
+    def __init__(self, parent, buttons=()):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.target = None
+        self.origin = QRectF()
+        self.slide = Motion(self, "snappy", lambda _: self.update(), start=1.)
+        self.setGeometry(parent.rect())
+        self.lower()
+        parent.installEventFilter(self)
+        for button in buttons:
+            if button.objectName()=="segment":
+                button.setStyleSheet(button.styleSheet()+
+                    "QAbstractButton#segment:checked {background:transparent;border:none;}")
+            button.toggled.connect(lambda checked, b=button: self.choose(b) if checked else None)
+            if button.isChecked():
+                self.choose(button)
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Type.Resize,QEvent.Type.Show):
+            self.setGeometry(obj.rect())
+        return False
+
+    def presented(self):
+        if self.target is None:
+            return QRectF()
+        end = QRectF(self.target.geometry())
+        if self.origin.isEmpty() or self.slide.current==1.:
+            return end
+        return QRectF(*(a+(b-a)*self.slide.current for a,b in zip(self.origin.getRect(),end.getRect())))
+
+    def choose(self, button):
+        if button is self.target:
+            return
+        self.origin = self.presented()
+        self.target = button
+        self.slide.play(1., start=0. if self.isVisible() and not self.origin.isEmpty() else 1.)
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            thumb(painter,self.presented(),ink.dark)
 
 
 class _Choice(QPushButton):
@@ -59,6 +104,9 @@ class _Choice(QPushButton):
                 painter.drawImage(QRectF((self.width()-width)*.5,0,width,26),artwork)
                 return
             color=ink.title if self.isChecked() or self.underMouse() else ink.secondary
+            if mark in ("cardGrid","editTrace"):
+                glyph(painter,mark,QRectF((self.width()-16)/2,(self.height()-16)/2,16,16),color)
+                return
             label=self.text()
             f=self.font()
             f.setWeight(QFont.Weight.DemiBold if self.isChecked() else QFont.Weight.Medium)

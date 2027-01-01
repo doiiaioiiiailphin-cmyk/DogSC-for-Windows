@@ -65,6 +65,30 @@ class MovementInspector(unittest.TestCase):
         QTest.qWait(90)
         self.assertIsNone(self.doc._gesture)
 
+    def test_movement_press_covers_preview_and_card(self):
+        from PySide6.QtGui import QColor
+        from studio.theme import ink
+
+        button=self.ui.inputs["movement_push"]
+        self.assertTrue(until(lambda:button.shelf.frame is not None))
+        QTest.mouseMove(self.w,QPoint(4,4))
+        QTest.qWait(380)
+        def samples():
+            image=button.grab().toImage()
+            scale=image.devicePixelRatio()
+            return [image.pixelColor(round(x*scale),round(15*scale)).getRgb()[:3]
+                    for x in (18,button.width()-45)]
+        before=samples()
+        button.setDown(True)
+        try:
+            pressed=samples()
+        finally:
+            button.setDown(False)
+        for base,actual in zip(before,pressed):
+            for a,b,c in zip(base,actual,QColor(ink.title).getRgb()):
+                self.assertAlmostEqual(b,.88*a+.12*c,delta=2)
+        self.assertEqual(samples(),before)
+
     def test_01_live_stage_insertion_and_drag(self):
         shot=self.add()
         self.assertTrue(until(lambda:self.ui.inputs["focus_map"].frame is not None))

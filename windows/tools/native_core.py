@@ -17,7 +17,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT.parent / "dogsc" / "Sources" / "RecorderCore"
-SOURCE_SHA = "f57b46968b81fbf4bed287fe6e5ee68eb65639bc"
+SOURCE_SHA = "81b45fb3f5818812ffa73ea0c754b34aabda4469"
 BRIDGE = ROOT / "native-core"
 WORK = ROOT / ".build" / "swift"
 TOOL = Path(os.environ.get("DOGSC_SWIFT_ROOT") or WORK / "tool").absolute()
@@ -33,11 +33,11 @@ def sha(file):
 def sources():
     tracked = sorted(SOURCE.rglob("*.swift"))
     if len(tracked) != 66:
-        raise ValueError("Expected 66 Swift sources in upstream 0.4.3")
+        raise ValueError("Expected 66 Swift sources in upstream 0.4.4")
     git = ["git", "-C", str(SOURCE)]
     tag = subprocess.check_output(git+["rev-parse","HEAD"],text=True).strip()
     if tag != SOURCE_SHA or subprocess.check_output(git+["status","--porcelain","--","."]):
-        raise ValueError("Original RecorderCore files must match DogSC 0.4.3")
+        raise ValueError("Original RecorderCore files must match DogSC 0.4.4")
     return tracked
 
 def swift_ui_excerpts():
@@ -73,7 +73,7 @@ def audition_excerpts():
         if "/" not in path:path="MediaEngine/"+path
         f=app/(path+".swift")
         if subprocess.check_output(["git","-C",str(app),"status","--porcelain","--",str(f)]):
-            raise ValueError("Original interaction samples must match DogSC 0.4.3")
+            raise ValueError("Original interaction samples must match DogSC 0.4.4")
         return f.read_text(encoding="utf8")
     score=get("MotionSoundScore")
     palette=get("MotionSoundPalette")

@@ -329,6 +329,26 @@ class CanvasGestures(unittest.TestCase):
     def test_zoom_focus_map_and_axes_preview_settled_pose_on_entry(self):
         self._check_inspector_focus("zoom")
 
+    def test_group_outlines_and_focus_handles(self):
+        left=self.add("image",path=self.path,w=.22,x=.24,preserve_aspect=True)
+        right=self.add("image",path=self.path,w=.22,x=.72,preserve_aspect=True)
+        self.doc.choose(left,right,focus=right["id"])
+        self.assertEqual(self.controls.shape().id,right["id"])
+        secondary,=self.controls.group_shapes(self.controls.shape())
+        self.assertEqual(secondary.id,left["id"])
+        self.controls.hover(secondary.pivot)
+        self.assertEqual(self.controls.hovered,(left["id"],"over"))
+        self.assertFalse(self.controls._hit(secondary.pivot)[1])
+        self.doc.choose(left,right,focus=left["id"])
+        self.assertEqual(self.controls.shape().id,left["id"])
+        self.canvas.playing=True
+        self.assertFalse(list(self.controls.group_shapes(None)))
+        self.canvas.playing=False
+        right["hidden"]=True
+        self.assertFalse(list(self.controls.group_shapes(self.controls.shape())))
+        self.doc.choose()
+        self.assertIsNone(self.controls.shape())
+
     def test_sticker_rotation_radial_resize_and_move(self):
         item = self.add("image",path=self.path,w=.32,preserve_aspect=True,rotation=-19.)
         s = self.controls.shape()

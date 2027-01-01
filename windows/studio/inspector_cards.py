@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor,QPainter,QPainterPath,QPen,QImage,QIcon,QPixmap
 from PySide6.QtWidgets import QWidget,QAbstractButton,QButtonGroup,QSizePolicy
 from engine.geometry import Layout
 from engine.drawing import shaped,decoration,Shadow
-from .theme import button,label,row,panel,tr,ink,font,icon
+from .theme import button,label,row,panel,tr,ink,font,icon,glyph
 from .document import clamp
 
 NATIVE=Path(__file__).with_name('inspector_assets.zip')
@@ -172,10 +172,10 @@ class ChoiceGrid(QWidget):
         if self.kind=='pattern':nx,gap,sy=max(1,(width+10)//90),10,10
         elif self.kind=='cursor':nx,gap,sy=5,5,6
         elif self.kind=='click':nx,gap,sy=5,6,6
-        elif self.kind=='texture':nx,gap,sy=3,8,10
+        elif self.kind=='texture':nx,gap,sy=4,8,10
         edge=max(1,(width-gap*(nx-1))/nx)
         if self.kind=='pattern':edge=min(edge,110)
-        h={'frame':round(edge/1.45)+20,'pattern':round(edge),'cursor':62,'texture':75,'click':55}.get(self.kind,55)
+        h={'frame':round(edge/1.45)+20,'pattern':round(edge),'cursor':62,'texture':round(edge)+25,'click':55}.get(self.kind,55)
         for i,b in enumerate(self.buttons):
             x=round((i%nx)*(edge+gap))
             right=round((i%nx+1)*(edge+gap))-gap
@@ -183,35 +183,130 @@ class ChoiceGrid(QWidget):
         rows=(len(self.buttons)+nx-1)//nx
         self.setFixedHeight(max(0,rows*(h+sy)-sy))
 
+def desktop_wallpaper():
+    """Current local wallpaper, where supported by Windows."""
+    import ctypes
+    try:
+        path=ctypes.create_unicode_buffer(32768)
+        if ctypes.windll.user32.SystemParametersInfoW(0x73,len(path),path,0) and path.value:
+            from .media import IMAGE
+            file=Path(path.value)
+            if file.suffix.lower() in IMAGE and not str(file).startswith("\\\\") and file.is_file():
+                return file
+    except (AttributeError,OSError):
+        pass
+    return None
+
+
+class WallpaperStrip(QWidget):
+    """EditorWallpaperAccordion uses a weighted row with a separate caption spring."""
+    def __init__(self,owner,files,current,choose):
+        super().__init__()
+        from ui_motion import Motion
+        self.setFixedHeight(124)
+        paths=files[:8]
+        selected=Path(owner.values.get("image") or "") if owner.values["background"]=="image" else None
+        if selected in files and selected not in paths:
+            paths[-1]=selected
+        self.hovered=None
+        self.buttons=[WallpaperChoice(owner,f,choose,current,self) for f in paths]
+        self.weights=[3.4 if b.selected else 1. for b in self.buttons]
+        self.expand=Motion(self,"standard",self.interpolate)
+        self.arrange()
+
+    def hover(self,button):
+        if self.hovered is button:
+            return
+        self.hovered=button
+        self.start=self.weights
+        self.end=[5. if b is button else 3.4 if button is None and b.selected else 1. for b in self.buttons]
+        for b in self.buttons:
+            b.caption.play(float(b is button or (button is None and b.selected)))
+        self.expand.play(1.,start=0.)
+
+    def interpolate(self,v):
+        self.weights=[max(.1,a+(b-a)*v) for a,b in zip(self.start,self.end)]
+        self.arrange()
+
+    def arrange(self):
+        available=max(1,self.width()-4*(len(self.buttons)-1))
+        unit=available/sum(self.weights)
+        x=0.
+        for b,weight in zip(self.buttons,self.weights):
+            right=x+unit*weight
+            b.setGeometry(round(x),0,round(right)-round(x),124)
+            x=right+4
+
+    def resizeEvent(self,event):
+        self.arrange()
+
+    def leaveEvent(self,event):
+        self.hover(None)
+
+
 class WallpaperChoice(QAbstractButton):
-    def __init__(self,owner,path,choose):
+    def __init__(self,owner,path,choose,current=None,strip=None):
         super().__init__()
         self.owner=owner
         self.path=path
-        self.setAccessibleName(path.stem)
-        self.setToolTip(path.stem)
+        self.strip=strip
+        self.title=tr("当前桌面") if path==current else path.stem
+        self.selected=owner.values["background"]=="image" and path==Path(owner.values.get("image") or "")
+        if strip:
+            from ui_motion import Motion
+            self.setParent(strip)
+            self.caption=Motion(self,"snappy",lambda _:self.update(),start=float(self.selected))
+        self.setAccessibleName(self.title)
+        self.setToolTip(self.title if strip or current!=path else self.title+" · "+path.stem)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.clicked.connect(lambda:choose(path))
         observe(self,owner)
 
+    def enterEvent(self,event):
+        if self.strip:
+            self.strip.hover(self)
+        super().enterEvent(event)
+
     def paintEvent(self,event):
         samples=getattr(self.owner.window(),"samples",None)
         if not samples:return
-        image=samples.get(str(self.path),0,192,126)
-        r=QRectF(self.rect()).adjusted(0,0,0,-18)
+        image=samples.get(str(self.path),0,256,256)
+        r=QRectF(self.rect()).adjusted(0,0,0,0 if self.strip else -25)
         with QPainter(self) as p:
             p.setRenderHints(QPainter.RenderHint.Antialiasing|QPainter.RenderHint.SmoothPixmapTransform)
+            radius=10 if self.strip else 8
+            if self.strip:
+                amount=clamp(self.caption.current,0.,1.)
+                p.setOpacity(.82+.18*amount)
             p.save()
-            p.setClipPath(shaped(r,8))
+            p.setClipPath(shaped(r,radius))
             p.fillRect(r,QColor(ink.inset))
             covered(p,r,image)
             p.restore()
-            if str(self.path)==self.owner.values.get("image"):
-                p.strokePath(shaped(r.adjusted(1,1,-1,-1),8),QPen(QColor(ink.action),2))
+            if self.selected:
+                p.strokePath(shaped(r.adjusted(1,1,-1,-1),radius),QPen(QColor(ink.action),2))
+            else:
+                edge=QColor(ink.title)
+                edge.setAlphaF(.08)
+                p.strokePath(shaped(r.adjusted(.5,.5,-.5,-.5),radius),QPen(edge,.75 if self.strip else 1.))
+            if self.strip:
+                if amount and r.width()>72:
+                    p.setFont(font(11,True))
+                    title=p.fontMetrics().elidedText(self.title,Qt.ElideRight,int(r.width())-32)
+                    tag=QRectF(7,95+5*(1-amount),p.fontMetrics().horizontalAdvance(title)+18,22)
+                    p.setOpacity(amount)
+                    p.fillPath(shaped(tag,11),QColor(0,0,0,107))
+                    p.setPen(Qt.white)
+                    p.drawText(tag,CENTER,title)
+                return
+            if self.selected:
+                badge=QRectF(r.right()-22,5,17,17)
+                p.fillPath(shaped(badge,8.5),Qt.white)
+                glyph(p,"check",badge.adjusted(3,3,-3,-3),"#292929")
             p.setPen(QColor(ink.secondary))
             p.setFont(font(11))
-            p.drawText(QRectF(0,r.height()+4,r.width(),14),CENTER,
-                       p.fontMetrics().elidedText(self.path.stem,Qt.TextElideMode.ElideMiddle,self.width()))
+            p.drawText(QRectF(0,r.height()+5,r.width(),20),CENTER,
+                       p.fontMetrics().elidedText(self.title,Qt.TextElideMode.ElideMiddle,self.width()))
 
 
 class InspectorTile(QAbstractButton):

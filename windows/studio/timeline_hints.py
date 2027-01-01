@@ -88,6 +88,17 @@ def help_at(timeline,pos):
         if timeline.left<=pos.x()<=timeline.left+timeline.span:
             return tr("拖动中间平移，拖动两端缩放，双击全览，按住 Alt 拖动定位播放头")
         return ""
+    lane=getattr(timeline,"sync_lane",None)
+    if lane and lane.inside(pos):
+        for rect,_,_,delta in lane.actions:
+            if rect.contains(pos):
+                if delta is None:
+                    return tr("删除同步点")
+                ms=round(abs(delta)*1000)
+                if ink.language=="en":
+                    return ("Delay" if delta<0 else "Advance")+f" video by {ms} ms"
+                return ("画面延后" if delta<0 else "画面提前")+f" {ms} 毫秒"
+        return tr("双击空白处添加同步点；单击空白取消选中；调整后自动试听并返回")
     _,item=timeline.hit(pos)
     if not item:
         return ""

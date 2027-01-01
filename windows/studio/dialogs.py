@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QProgressBar,
     QFileDialog,
-    QMessageBox,
 )
 
 from .theme import tr, col, row, line, panel, button, label, tool, style_sheet, scroll
@@ -67,7 +66,8 @@ def opener(path):
 
 
 def alerts(parent, title, detail):
-    QMessageBox.warning(parent, tr(title), str(detail))
+    from .app_dialog import warning
+    warning(parent,title,detail)
 
 
 def labeled_form(parent):

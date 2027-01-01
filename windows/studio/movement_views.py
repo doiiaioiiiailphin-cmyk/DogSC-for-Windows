@@ -127,23 +127,23 @@ class ShelfChoice(QAbstractButton):
         self.start=None
         self.over=False
         self.zoom=Motion(self,"hold" if mode=="hold" else "movement",lambda _:self.update(),float(mode=="pull"))
-        self.press=Motion(self,"micro",lambda _:self.update())
+        self.wash=Motion(self,"micro",lambda _:self.update())
         self.setAccessibleName(tr(title))
         self.setText(tr(title))
         self.setFixedHeight(METRIC["shelf"])
         self.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Fixed)
         self.setCheckable(True)
-        self.pressed.connect(lambda:self.press.play())
-        self.released.connect(lambda:self.press.play(0))
         self.clicked.connect(lambda:self.ui.place_movement(mode,self.ui.doc.position))
 
     def enterEvent(self,e):
         self.over=True
+        self.wash.play()
         self.zoom.play(float(self.mode!="pull"))
         super().enterEvent(e)
 
     def leaveEvent(self,e):
         self.over=False
+        self.wash.play(0)
         self.zoom.play(float(self.mode=="pull"))
         super().leaveEvent(e)
 
@@ -160,7 +160,6 @@ class ShelfChoice(QAbstractButton):
                 e.position()-self.start).manhattanLength()>=QApplication.startDragDistance():
             self.start=None
             self.setDown(False)
-            self.press.play(0)
             drag=QDrag(self)
             info=QMimeData()
             info.setData("application/x-dogsc-movement",self.mode.encode("utf8"))
@@ -175,10 +174,10 @@ class ShelfChoice(QAbstractButton):
         try:
             p.setRenderHints(QPainter.RenderHint.Antialiasing|QPainter.RenderHint.SmoothPixmapTransform)
             selected=self.shelf.active==self.mode
+            if not self.isEnabled():
+                p.setOpacity(.48)
             path=continuous(QRectF(self.rect()),13)
             p.fillPath(path,color("selection" if selected else "cardFill"))
-            if self.over or self.press.current:
-                p.fillPath(path,alpha(ink.title,.055+.03*self.press.current))
             r=QRectF(8,8,*METRIC["thumb"])
             p.save()
             p.setClipPath(continuous(r,9))
@@ -197,6 +196,11 @@ class ShelfChoice(QAbstractButton):
             if selected or self.shelf.active is None or self.over:
                 key="check" if selected else "plus" if self.shelf.active is None else "arrowRight"
                 glyph(p,key,QRectF(self.width()-27,(self.height()-14)/2,14,14),ink.focus if selected else ink.body)
+            # EditorToolbarPress covers the entire label, including its preview.
+            if self.isEnabled():
+                wash=.12 if self.isDown() else .07*self.wash.current
+                if wash:
+                    p.fillPath(continuous(QRectF(self.rect()),9),alpha(ink.title,wash))
         finally:p.end()
 
 

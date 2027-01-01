@@ -18,7 +18,7 @@ from .camera_layout import (GEOMETRY, SHAPE_ID, adjust_sync, body_end, insert_la
 from .cursor_inspector import disclosure
 from .editor_tools import EditorActionMenu
 from .media import probe
-from .overlays import position
+from .overlay_controls import position
 from .theme import button, glyph, ink, label, line, row, tool, tr
 
 
@@ -106,8 +106,11 @@ def _row_button(title,action,symbol="",quiet=False):
     b.setFixedHeight(28)
     b.setMinimumWidth(0)
     b.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
-    b.setStyleSheet("font-size:12px;font-weight:500;padding:0 3px;"+
-                   ("background:transparent;" if quiet else ""))
+    surface="transparent" if quiet else ink.control
+    hover,pressed=(ink.hover,ink.down) if quiet else (ink.cardHover,ink.cardPressed)
+    b.setStyleSheet(
+        f"QPushButton{{font-size:12px;font-weight:500;padding:0 3px;border-radius:7px;background:{surface};}}"
+        f"QPushButton:hover{{background:{hover};}}QPushButton:pressed{{background:{pressed};}}")
     b.setAccessibleName(tr(title))
     return b
 
@@ -146,7 +149,7 @@ def _layouts(ui,trigger):
         choices.append(None)
         choices.extend((tr("删除“%@”").replace("%@",p["name"]),
                       lambda p=p:save_layout(ui.settings,p["name"],None,ui.doc.data)) for p in saved)
-    return EditorActionMenu("我的摄像头布局预设",choices).show_at(trigger,edge="top")
+    return EditorActionMenu("我的摄像头布局预设",choices).show_at(trigger,edge="bottom")
 
 
 def _preset_buttons(ui):
@@ -315,13 +318,12 @@ def controls(ui):
         if not inset:
             ui.check("全屏摄像头","camera_fullscreen",False,True)
         if shows_shape:
-            position(ui,"摄像头位置","camera_position_x","camera_position_y",
-                     initial=(native["position"]["x"],native["position"]["y"]),
-                     on_change=lambda x,y:set_geometry("position",dict(x=x,y=y)))
-            ui.form.itemAt(ui.form.count()-1).layout().itemAt(0).widget().setWordWrap(True)
-            for axis in ("x","y"):
-                ui.inputs["camera_position_"+axis].setAccessibleName(
-                    tr("%@ "+axis.upper()+" 坐标").replace("%@",tr("摄像头位置")))
+            point=dict(native["position"])
+            def move_camera(x,y):
+                point.update(x=x,y=y)
+                set_geometry("position",dict(point))
+            position(ui,"摄像头位置",edges=True,point=point,on_change=move_camera,
+                     keys=("camera_position_x","camera_position_y"))
             def shape(key):
                 set_geometry("shape",SHAPES[key],(native["shape"]=="圆形")!=(key=="circle"))
             picker=ShapePicker(next(k for k,x in SHAPES.items() if x==native["shape"]),shape)
@@ -480,7 +482,7 @@ def motion_controls(ui):
             ui.inputs["camera_motion_shape"]=picker
             ui.form.addWidget(picker)
             ui.section("位置与尺寸","move")
-            position(ui,"目标位置",initial=(.86,.82))
+            position(ui,"目标位置",edges=True,initial=(.86,.82))
             ui.slider("目标大小","size",5,100,.35,"%",100)
             if shape!="circle":
                 ui.slider("圆角","roundness",0,100,.5,"%",100)

@@ -88,7 +88,8 @@ class StatusTests(unittest.TestCase):
             recent=lambda:self.files, open_file=self.opened.append, completed=lambda *_:True,
             quit_app=lambda:self.exits.append(True), app_settings=lambda page:None,
             backend=SimpleNamespace(list_microphones=lambda:[]))
-        self.host = SimpleNamespace(shell=self.shell, quitting=False, busy=False,
+        self.host = SimpleNamespace(shell=self.shell, quitting=False, busy=False, switching=False,
+                                    project_available=lambda:not self.shell.is_busy(),
                                     icon=QIcon(), editor=None, quit_app=self.shell.quit_app)
         self.item = StatusItem(self.host)
         self.shell.start()
@@ -143,19 +144,23 @@ class StatusTests(unittest.TestCase):
         self.assertFalse(folder.exists())
         self.assertFalse(projects().exists())
         self.shell.prefs.choose_microphone("test", "Demo & Mic")
+        visits=[]
+        self.shell.show_library=lambda:visits.append(True)
         items = self.ready()
         self.assertTrue(self.item.tray.visible)
         self.assertEqual(self.item.tray.title, "DogSC")
         self.assertEqual([action.text() for action in items],
-                         ["显示DogSC", "最近项目", "打开项目文件夹", "打开导出文件夹", "导出完成提示音",
+                         ["显示DogSC", "项目库", "最近项目", "打开项目文件夹", "打开导出文件夹", "导出完成提示音",
                           "下次录制系统声音", "下次录制麦克风（Demo && Mic）", "设置…\tCtrl+,", "首次使用引导…", "退出DogSC\tCtrl+Q"])
         self.assertEqual(sum(a.isSeparator() for a in self.item.menu.actions()),4)
         self.assertEqual([a.text() for a in self.item.recent.actions()],["暂无最近项目"])
         self.assertFalse(self.item.recent.actions()[0].isEnabled())
         self.assertFalse(folder.exists())
+        items[1].trigger()
+        self.assertEqual(visits,[True])
         with patch("project_locations.QDesktopServices.openUrl",return_value=True) as opened:
-            items[2].trigger()
             items[3].trigger()
+            items[4].trigger()
             self.assertEqual([Path(call.args[0].toLocalFile()) for call in opened.call_args_list],
                              [projects(),folder])
             self.assertFalse(open_folder("relative-directory"))
@@ -168,10 +173,10 @@ class StatusTests(unittest.TestCase):
         self.assertFalse((self.root/"custom").exists())
         self.shell.set_appearance("language","en")
         items = self.ready()
-        self.assertEqual([a.text() for a in items],["Show DogSC", "Recent Projects", "Open Projects Folder",
+        self.assertEqual([a.text() for a in items],["Show DogSC", "Project Library", "Recent Projects", "Open Projects Folder",
             "Open Exports Folder", "Export Completion Sound", "Record System Audio Next Time",
             "Record Microphone Next Time (Demo && Mic)", "Settings…\tCtrl+,", "First-Use Guide…", "Quit DogSC\tCtrl+Q"])
-        items[9].trigger()
+        items[-1].trigger()
         self.assertEqual(self.exits,[True])
 
     def test_automatic_titles_match_sources_and_avoid_window_captions(self):
@@ -222,11 +227,11 @@ class StatusTests(unittest.TestCase):
         sh=self.shell
         self.files.append(package(projects(),"replay"))
         items=self.ready()
-        self.assertEqual([i.isChecked() for i in items[4:7]],[True,True,False])
+        self.assertEqual([i.isChecked() for i in items[5:8]],[True,True,False])
         sh.show_settings()
         sh.settings_dialog.navigate("recording")
         items=self.ready()
-        for action in items[4:7]:
+        for action in items[5:8]:
             action.trigger()
         self.assertFalse(self.settings.value("export/sound", True, type=bool))
         self.assertTrue(sh.prefs.get("microphone"))
@@ -246,7 +251,7 @@ class StatusTests(unittest.TestCase):
                     sh._step()
                     self.assertEqual(sh.bar.status,"countdown")
                 items=self.ready()
-                self.assertFalse(any(items[n].isEnabled() for n in (5,6,8)))
+                self.assertFalse(any(items[n].isEnabled() for n in (1,6,7,9)))
                 self.item._toggle("microphone")
                 self.assertTrue(sh.prefs.get("microphone"))
                 self.item.recent.actions()[0].trigger()
@@ -258,8 +263,8 @@ class StatusTests(unittest.TestCase):
                         items = self.ready()
                         self.assertFalse(self.item.recent.isEnabled())
                         self.assertEqual(self.item.recent.actions(), [])
-                        self.assertNotIn("Synthetic Microphone", items[6].text())
-                    self.assertIn("Synthetic Microphone",self.ready()[6].text())
+                        self.assertNotIn("Synthetic Microphone", items[7].text())
+                    self.assertIn("Synthetic Microphone",self.ready()[7].text())
                     self.assertEqual(len(self.item.recent.actions()),2)
         finally:
             sh._set_phase("home")
@@ -301,7 +306,7 @@ class StatusTests(unittest.TestCase):
         front=[]
         sh.editor_open=True
         sh.editor_front=lambda:front.append(True)
-        self.ready()[8].trigger()
+        self.ready()[9].trigger()
         self.assertTrue(sh.home.review)
         sh.return_workspace()
         self.assertEqual(front,[True])

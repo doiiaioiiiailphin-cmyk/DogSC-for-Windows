@@ -7,9 +7,12 @@ import unicodedata
 
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath
-from PySide6.QtWidgets import QAbstractButton, QLabel, QWidget
+from PySide6.QtWidgets import QAbstractButton, QWidget
 
+from ui_motion import Motion
+from .button_surfaces import draw_plate
 from .popover import EditorPopover
+from .measured_text import LineLabel, draw_line
 from .theme import font, glyph, ink, tr
 
 LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
@@ -115,25 +118,36 @@ class ActionRow(ToolRow):
         self.setAccessibleDescription(self.detail)
         self.setProperty("selected", selected)
         self.selected = selected
+        self.hover = Motion(self, "micro", lambda _: self.update())
+
+    def enterEvent(self, event):
+        self.hover.play(float(self.isEnabled()))
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.hover.play(0)
+        super().leaveEvent(event)
 
     def paintEvent(self, event):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            row_wash(p, self)
+            focused = self.hasFocus() and self.property("keyboardFocus")
+            draw_plate(p, self, "toolbarWide", 1. if focused else self.hover.current, self.isDown(), radius=9)
             left = 8
             if self.symbol:
                 glyph(p, self.symbol, QRectF(10, self.height() / 2 - 7, 14, 14), ink.secondary)
                 left += 26
-            p.setFont(font(13, self.text().endswith("×") and not self.symbol))
+            p.setFont(font(13))
             p.setPen(chrome(.92 if self.isEnabled() else .32))
-            area = QRectF(left, 4 if self.detail else 0, self.width() - left - 49, 17 if self.detail else 28)
+            # Preferred width already budgets the accessory. Reserving another
+            # 49 px clips complete labels such as the project delete action.
+            trailing = 29 if self.selected else 8
+            area = QRectF(left, 4 if self.detail else 0, self.width() - left - trailing, 17 if self.detail else 28)
             title = p.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, round(area.width()))
-            p.drawText(area, LEFT, title)
+            draw_line(p, area, title, 13)
             if self.detail:
-                p.setFont(font(11))
                 p.setPen(QColor(ink.secondary) if self.isEnabled() else chrome(.32))
-                detail = p.fontMetrics().elidedText(self.detail, Qt.TextElideMode.ElideRight, round(area.width()))
-                p.drawText(QRectF(left, 21, area.width(), 14), LEFT, detail)
+                draw_line(p, QRectF(left, 21, area.width(), 14), self.detail, 11)
             if self.selected:
                 glyph(p, "checkmark", QRectF(self.width() - 21, self.height() / 2 - 6.5, 13, 13), ink.title)
 
@@ -155,10 +169,9 @@ class EditorActionMenu(ToolCard):
                 # EditorActionMenu.info occupies its natural 14 + 2 * 6
                 # points in the stack. The scroll frame budgets 28.
                 title = tr(entry)
-                info = QLabel(title,self)
+                info = LineLabel(title, 11, 400, ink.secondary)
+                info.setParent(self)
                 info.setAccessibleName(title)
-                info.setFont(font(11))
-                info.setStyleSheet(f"color:{ink.secondary};font-size:11px;")
                 info.move(14,y+6)
                 info.setAlignment(LEFT)
                 info_rows.append(info)
@@ -178,8 +191,9 @@ class EditorActionMenu(ToolCard):
             y += 40 if row.detail else 28
         width = min(320, width)
         for info in info_rows:
-            info.resize(min(width-28,math.ceil(_advance(info.text(),11))-
-                            (6 if info.text().endswith("。") else 0)),14)
+            # Use the full padded line. AppKit trims trailing punctuation
+            # from its reported bounds, while Noto uses a full CJK advance.
+            info.resize(width - 28, 14)
         for row in self.rows:
             row.resize(width - 8, 40 if row.detail else 28)
         height = y + 4 + 2 * len(info_rows)

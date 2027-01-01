@@ -34,10 +34,13 @@ if SAVE:
 class VisualTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        from app import BUILD_NUMBER, VERSION
         tr.RecorderTests.setUpClass()
         app = tr.RecorderTests.app
         cls.addClassCleanup(app.setApplicationVersion, app.applicationVersion())
-        app.setApplicationVersion("0.4.3")
+        cls.addClassCleanup(app.setProperty, "buildNumber", app.property("buildNumber"))
+        app.setApplicationVersion(VERSION)
+        app.setProperty("buildNumber", BUILD_NUMBER)
         if tr.RecorderTests.app.platformName() != "offscreen":
             raise unittest.SkipTest("Offscreen test only")
 
@@ -139,6 +142,13 @@ class VisualTests(unittest.TestCase):
         for key in ("overview", "general", "recording", "shortcuts", "permissions", "about"):
             holder.navigate(key)
             shot("settings-"+key, holder)
+            if key == "overview":
+                from PySide6.QtWidgets import QWidget
+                for section in ("general", "ai", "permissions", "about"):
+                    entry = holder.findChild(QWidget,"settings.section."+section)
+                    self.assertEqual(entry.toolTip(),holder._titles()[section])
+                self.assertTrue(holder.findChild(QWidget,"settings.edit/snap").toolTip())
+                self.assertTrue(holder.findChild(QWidget,"settings.edit/high").toolTip())
             bar = holder.scroll.verticalScrollBar()
             if bar.maximum():
                 bar.setValue(bar.maximum())
@@ -322,6 +332,22 @@ class VisualTests(unittest.TestCase):
         fixture.wait(lambda: s.review.canvas.image is not None)
         shot("review", s.review)
         s.complete("save")
+
+    def test_take_feedback_keeps_separate_glyph_and_plate_opacity(self):
+        from recorder.paint import take_key
+        for dark, paper, pressed in [(False, 0xffffffff, (200,217,241)), (True, 0xff141414, (41,64,92))]:
+            for preview, stop in [(False, False), (True, False), (False, True)]:
+                image = QImage(88, 88, QImage.Format.Format_ARGB32_Premultiplied)
+                image.fill(paper)
+                with QPainter(image) as painter:
+                    painter.scale(2, 2)
+                    painter.setOpacity(.62)
+                    take_key(painter, 22, 22, stopping=stop, preview=preview, dark=dark)
+                center = image.pixelColor(44,44).getRgb()[:3]
+                with self.subTest(dark=dark, preview=preview, stop=stop):
+                    for got, expected in zip(center, pressed):
+                        self.assertAlmostEqual(got, expected, delta=3)
+                    self.assertEqual(image.pixel(0,0), paper)
 
     def test_zh(self):
         self.inspect("zh", False)

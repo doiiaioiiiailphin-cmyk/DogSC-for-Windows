@@ -455,6 +455,18 @@ class AppDialog(Surface):
         return self.action_id,self.input_text
 
 
+def decision(parent,title,message,actions,**options):
+    dialog=AppDialog(parent,title,message,actions,**options)
+    try:
+        return dialog.respond()[0]
+    finally:
+        dialog.deleteLater()
+
+
+def warning(parent,title,message):
+    return decision(parent,title,str(message),[Action("ok","好","primary")])
+
+
 def project_deletion(parent):
     return AppDialog(parent, "删除这个项目？", "项目和录制素材会一起移到废纸篓，清空前可恢复。",
                      [Action("cancel","取消","cancel"),Action("delete","移到废纸篓","destructive")],

@@ -77,6 +77,15 @@ def bindings(settings):
     # Alt+Left was assignable before inspector navigation was introduced.
     if primary["back"] == "Alt+Left" and list(primary.values()).count("Alt+Left") > 1:
         primary["back"] = "Ctrl+["
+    # Reclaim Ctrl+N, keeping independent overrides and valid exchanges.
+    conflicts = {"Ctrl+N"}
+    while conflicts:
+        restored = set()
+        for cmd, seq in primary.items():
+            if seq in conflicts and seq != portable(ACTIONS[cmd][1]):
+                primary[cmd] = portable(ACTIONS[cmd][1])
+                restored.add(primary[cmd])
+        conflicts = restored
     return primary
 
 

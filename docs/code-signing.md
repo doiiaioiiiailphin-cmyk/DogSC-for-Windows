@@ -4,7 +4,7 @@ DogSC for Windows is an independently maintained port of [DogSC](https://github.
 
 ## Signing status
 
-The [Windows v0.4.3 installer](https://github.com/doiiaioiiiailphin-cmyk/DogSC-for-Windows/releases/tag/v0.4.3) was built locally and is **unsigned**. Its release notes list the SHA-256 checksum.
+The [Windows v0.4.4 installer](https://github.com/doiiaioiiiailphin-cmyk/DogSC-for-Windows/releases/tag/v0.4.4) was built locally and is **unsigned**. Its release notes list the SHA-256 checksum.
 
 We are applying to the [SignPath Foundation](https://signpath.org/) open source program. The following attribution applies only to future releases approved and signed through that program.
 

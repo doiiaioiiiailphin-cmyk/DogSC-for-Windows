@@ -26,7 +26,7 @@ class ScreeningTitle(QLabel):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self.caption.move(self.width()-self.caption.width(),0)
+        self.caption.setGeometry(self.width()-self.caption.width(),0,self.caption.width(),self.height())
         self.sync_title()
 
     def sync_title(self):
@@ -64,7 +64,7 @@ def colors(monitor, focused):
     monitor.canvas.setProperty("screening", focused)
     monitor.slider.setProperty("screening", focused)
     monitor.volume.setProperty("screening", focused)
-    monitor.time_label.setStyleSheet(f"font-size:15px;color:{c('title')}")
+    monitor.time_label.setStyleSheet(f"font-size:14px;color:{c('title')}")
     monitor.duration_label.setStyleSheet(f"font-size:14px;color:{c('secondary')}")
     monitor.play_button.setStyleSheet(f"background:{c('title')};border-radius:18px;")
     symbol(monitor.play_button, "pause" if monitor.playing else "play", c("sheet"))

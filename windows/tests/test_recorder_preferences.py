@@ -61,8 +61,12 @@ class ClientTests(unittest.TestCase):
         with patch.object(sys, "frozen", True, create=True):
             self.assertEqual(clients.mcp_entry(self.data)["args"], entry["args"][1:])
         output = clients.copy_config(self.data, instructions=True)
-        self.assertIn("project_summary", output)
-        self.assertTrue((self.data / "skills/dogsc-editor/SKILL.md").is_file())
+        self.assertIn("app_status", output)
+        self.assertIn("无需新建测试项目", output)
+        guide = (self.data / "skills/dogsc-editor/SKILL.md").read_text("utf8")
+        self.assertIn("project_list", guide)
+        self.assertIn("DogSC.exe", guide)
+        self.assertNotIn("$HOME/Library/", guide)
 
     def test_integrations_preserve_unrelated_servers_and_skills(self):
         for target, (name, key, folder) in clients._LOCATIONS.items():
@@ -258,6 +262,19 @@ class PreferencesTests(unittest.TestCase):
         inspect("export.side", (71,106), 4)
         inspect("cache-mode", (82,285), 11)
         holder.navigate("overview")
+
+    def test_overview_uses_editor_defaults_and_remembers_skimming(self):
+        shell = self.shell()
+        holder = shell.settings_dialog
+        holder.navigate("overview")
+        self.assertTrue(holder.findChild(Switch, "settings.edit/snap").isChecked())
+        skim = holder.findChild(Switch, "settings.edit/hover")
+        self.assertFalse(skim.isChecked())
+        skim.click()
+        self.assertTrue(self.settings.value("edit/hover", False, type=bool))
+        holder.navigate("general")
+        holder.navigate("overview")
+        self.assertTrue(holder.findChild(Switch, "settings.edit/hover").isChecked())
 
     def test_cache_inline_custom_and_keyboard(self):
         from PySide6.QtCore import Qt, QTimer
@@ -609,7 +626,7 @@ class PreferencesTests(unittest.TestCase):
             self.assertTrue(chosen.is_dir())
             self.assertTrue(form._location_note.isHidden())
             path = form.page.findChild(Action, "settings.folder")
-            self.assertEqual(path.accessibleName(), "在访达中打开")
+            self.assertEqual(path.accessibleName(), "在文件资源管理器中打开")
             self.assertEqual(path.accessibleDescription(),str(chosen))
             manager = Preferences(form,self.settings,None,0)
             form.attach_preferences(manager)
@@ -760,7 +777,7 @@ class PreferencesTests(unittest.TestCase):
                 updates.trigger()
                 self.assertEqual(
                     opened.call_args[0][0].toString(),
-                    "https://github.com/laogou717/dogsc/releases/tag/v0.4.4",
+                    "https://github.com/doiiaioiiiailphin-cmyk/DogSC-for-Windows/releases/tag/v0.4.4",
                 )
             updates.release({"tag_name": "v0.4.2"})
             self.assertEqual(updates.status, "current")
@@ -897,7 +914,8 @@ class PreferencesTests(unittest.TestCase):
         from app import Host
         shell=self.shell()
         holder=shell.settings_dialog
-        host=SimpleNamespace(editor=object(),settings=self.settings,data=self.home,bridge=None)
+        host=SimpleNamespace(editor=object(),settings=self.settings,data=self.home,bridge=None,
+                             application_bridge=None,quitting=False)
         configured={"codex":"update","opencode":"remove"}
         def config(key,data,connect=None):
             if connect is None:
@@ -930,7 +948,11 @@ class PreferencesTests(unittest.TestCase):
             bridge.assert_not_called()
             click("codex")
             self.assertTrue(self.settings.value("ai/mcp",False,type=bool))
-            bridge.assert_called_once_with(host.editor,self.home)
+            self.assertEqual(bridge.call_count,2)
+            self.assertEqual(bridge.call_args_list[0].kwargs["scope"],"application")
+            bridge.assert_called_with(host.editor,self.home,scope="editor")
+            bridge.return_value.editor=host.editor
+            bridge.return_value.server.isListening.return_value=True
             self.assertEqual(w.links["codex"].text(),"移除")
             click("claude")
             self.assertEqual(self.settings.value("ai/mcpClients"),["claude","codex"])
@@ -942,7 +964,8 @@ class PreferencesTests(unittest.TestCase):
             click("claude")
             self.assertFalse(self.settings.value("ai/mcp",False,type=bool))
             self.assertFalse(self.settings.contains("ai/mcpClients"))
-            bridge.return_value.close.assert_called_once()
+            self.assertEqual(bridge.return_value.close.call_count,2)
+            self.assertIsNone(host.application_bridge)
             self.assertIsNone(host.bridge)
             holder.navigate("overview")
 
@@ -969,7 +992,8 @@ class PreferencesTests(unittest.TestCase):
         from app import Host
         shell = self.shell()
         holder = shell.settings_dialog
-        host = SimpleNamespace(editor=object(), settings=self.settings, data=self.home, bridge=None)
+        host = SimpleNamespace(editor=object(), settings=self.settings, data=self.home, bridge=None,
+                               application_bridge=None,quitting=False)
         configured = set()
         def config(key, data, connect=None):
             if connect is not None:
@@ -989,18 +1013,19 @@ class PreferencesTests(unittest.TestCase):
             self.assertIn("mock pipe", w._integration_errors["codex"])
             self.assertIsNone(host.bridge)
             Host.update_bridge(host)  # project handoff survives the same failure
-            self.assertEqual(log.call_count, 2)
+            self.assertEqual(log.call_count, 3)
             factory.side_effect = None
             factory.return_value.editor = host.editor
             factory.return_value.server.isListening.return_value = True
             Host.update_bridge(host)
             self.assertIs(host.bridge, factory.return_value)
             Host.update_bridge(host)
-            self.assertEqual(factory.call_count, 3)
+            self.assertEqual(factory.call_count, 5)
             host.bridge.close.assert_not_called()
             w.links["codex"].click()
             self.wait(w)
-            factory.return_value.close.assert_called_once_with()
+            self.assertEqual(factory.return_value.close.call_count, 2)
+            self.assertIsNone(host.application_bridge)
             self.assertIsNone(host.bridge)
             self.assertFalse(self.settings.value("ai/mcp", False, type=bool))
             self.assertFalse(configured)

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/doiiaioiiiailphin-cmyk/DogSC-for-Windows/releases/download/v0.4.3/DogSC-Setup-0.4.3-x64.exe"><strong>下载 Windows x64 安装包</strong></a>
+  <a href="https://github.com/doiiaioiiiailphin-cmyk/DogSC-for-Windows/releases/download/v0.4.4/DogSC-Setup-0.4.4-x64.exe"><strong>下载 Windows x64 安装包</strong></a>
   &nbsp; · &nbsp;
   <a href="#开始使用">开始使用</a>
   &nbsp; · &nbsp;
@@ -35,7 +35,7 @@
 
 ## 开始使用
 
-这是基于神烦老狗的 [DogSC v0.4.3](https://github.com/laogou717/dogsc/tree/v0.4.3) 独立维护的 Windows 移植版。
+这是基于神烦老狗的 [DogSC v0.4.4](https://github.com/laogou717/dogsc/tree/v0.4.4) 独立维护的 Windows 移植版。
 
 从 [Releases](https://github.com/doiiaioiiiailphin-cmyk/DogSC-for-Windows/releases/latest) 下载安装程序，双击运行即可。安装包已包含离线字幕模型。想从源码运行，请先按[构建步骤](#从源码构建)准备原生组件。
 
@@ -45,13 +45,15 @@
 4. **导出**　按 <kbd>Ctrl</kbd> + <kbd>E</kbd> 导出整片。只想分享刚才那段操作，可以选中连续的主画面片段，按 <kbd>Alt</kbd> + <kbd>X</kbd> 单独导出。
 
 <details>
-<summary>从首页打开已有工程或单独录制摄像头</summary>
+<summary>新建项目、继续剪辑或单独录制摄像头</summary>
 
 <p align="center">
   <img src="docs/images/welcome.png" width="760" alt="Windows 版 DogSC 首页，右侧有打开录制条和打开项目，右下角可单独录制摄像头。">
 </p>
 
-按 <kbd>Ctrl</kbd> + <kbd>O</kbd> 打开已有项目。只录人像时，点右下角的「单独录制摄像头」，可以一边看提词器一边录制。提词器里的文字不会出现在成片里。
+按 <kbd>Ctrl</kbd> + <kbd>N</kbd> 新建空项目。首次导入的视频和图片会按顺序排到主画面轨上。按 <kbd>Ctrl</kbd> + <kbd>O</kbd> 打开已有项目，也可以在项目库里搜索项目，点「继续编辑」。
+
+只录人像时，点右下角的「单独录制摄像头」，可以一边看提词器一边录制。提词器里的文字不会出现在成片里。
 
 </details>
 
@@ -60,6 +62,7 @@
 | 想做什么 | 在 DogSC 里怎么做 |
 | --- | --- |
 | 录一段软件教程 | 同时录下画面、系统声音、麦克风和摄像头。录完还可以单独调整人声和系统声音的音量。 |
+| 整理多个项目 | 在项目库里给文件夹配上贴纸和颜色，多选项目后拖入文件夹。切到列表视图，可以浏览最近项目的时间线。 |
 | 让观众看清点击的位置 | 点击会生成自动缩放。选中镜头调整取景点、倍率和过渡，或用「屏幕 3D」改变画面角度。 |
 | 把几次录制剪到一起 | 导入其他录制工程，把片段拖到主画面轨。可以重排、变速，或定格一帧留出讲解时间。 |
 | 做出统一的画面风格 | 调整背景、边距、圆角、阴影和窗口样机，再存为场景预设。下次录制可以直接套用。 |
@@ -96,6 +99,7 @@ Windows 版可从系统识别的视频输入设备取景。原版通过 macOS �
 
 | 操作 | 默认快捷键 |
 | --- | --- |
+| 新建项目，打开项目 | <kbd>Ctrl</kbd> + <kbd>N</kbd>，<kbd>Ctrl</kbd> + <kbd>O</kbd> |
 | 播放或暂停，逐帧查看 | <kbd>空格</kbd>，<kbd>←</kbd> / <kbd>→</kbd> |
 | 跳到上一个或下一个剪辑点 | <kbd>↑</kbd> / <kbd>↓</kbd> |
 | 从片头或片尾修剪到播放头 | <kbd>Q</kbd> / <kbd>W</kbd> |
@@ -106,7 +110,7 @@ Windows 版可从系统识别的视频输入设备取景。原版通过 macOS �
 | 全屏预览 | <kbd>F11</kbd> |
 | 查看和修改快捷键 | <kbd>Ctrl</kbd> + <kbd>/</kbd> |
 
-鼠标悬停在时间线上可以预览其他位置。按 <kbd>S</kbd> 分割时，以播放头所在的位置为准。
+「悬停扫视」默认关闭。在设置中开启后，鼠标经过时间线片段时会临时预览对应画面。按 <kbd>S</kbd> 分割时，以播放头所在的位置为准。
 
 ## 从源码构建
 
@@ -146,6 +150,6 @@ python -B -X utf8 bootstrap.py
 
 感谢 [神烦老狗](https://github.com/laogou717) 开源 [DogSC](https://github.com/laogou717/dogsc)。本仓库保留原作者的 [MIT 许可与版权声明](LICENSE)。应用内「请原作者喝杯咖啡」使用原作者的赞赏码。
 
-随附的 [Noto Sans SC](windows/fonts/OFL.txt)、[原版字体](https://github.com/laogou717/dogsc/blob/v0.4.3/Resources/Fonts/README.md)、[Swift 运行库](windows/native-core/Swift-LICENSE.txt) 和 [Zstandard](windows/recorder/opening/Zstandard-LICENSE.txt) 各自遵循相应许可。
+随附的 [Noto Sans SC](windows/fonts/OFL.txt)、[原版字体](https://github.com/laogou717/dogsc/blob/v0.4.4/Resources/Fonts/README.md)、[Swift 运行库](windows/native-core/Swift-LICENSE.txt) 和 [Zstandard](windows/recorder/opening/Zstandard-LICENSE.txt) 各自遵循相应许可。
 
 [Code signing policy](docs/code-signing.md) · [隐私说明](docs/privacy.md)

@@ -21,9 +21,10 @@ QUALITY_DETAIL = {"low": "文件更小，适合快速分享", "medium": "兼顾�
 DEFAULTS = dict(side=0, fps=60, codec="h264", quality="high")
 
 
-def text(value, size=13, color=None, *, bold=False):
+def text(value, size=13, color=None, *, bold=False, medium=False):
     widget = label(value)
-    widget.setStyleSheet(f"font-size:{size}px;font-weight:{600 if bold else 400};color:{color or ink.title};")
+    weight = 600 if bold else 500 if medium else 400
+    widget.setStyleSheet(f"font-size:{size}px;font-weight:{weight};color:{color or ink.title};")
     return widget
 
 
@@ -40,6 +41,14 @@ def choices(project, settings, *, new=False):
     if result["codec"] not in CODECS:
         result["codec"] = DEFAULTS["codec"]
     return result
+
+
+def preference_description(project, settings):
+    values=choices(project,settings)
+    rate=values["fps"] or project.get("fps",DEFAULTS["fps"])
+    return " · ".join((tr(RESOLUTIONS.get(values["side"],"720p")),
+                       f"{rate:g} FPS",CODECS[values["codec"]],
+                       tr(QUALITIES.get(values["quality"],"标准"))))
 
 
 def options(project, values, region=None, audio=False):

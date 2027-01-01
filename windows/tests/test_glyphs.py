@@ -15,7 +15,7 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QColorSpace, QImage, QPainter
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -111,18 +111,18 @@ def measure():
             ref = QImage(str(folder/row["file"]))
             if name.startswith(("dog", "radio.", "take.")):
                 result = artwork(name, w, h, factor)
-                score("color", name, factor, ref, result)
-                if factor == 1 and name.startswith(("take.ready.", "take.disabled.")):
-                    # RecorderViews.swift:501–502. Compare the 1x archive in
-                    # its own right and compare the displayed key with the
-                    # concentric 2x reference. Keep the actual 1x delta above.
-                    score("takeArchive", name, factor, ref, theme.original_image(name,w,1))
+                if name.startswith("take."):
+                    # Check both archived scales unchanged. For the displayed
+                    # control use the concentric 2x Mac capture in sRGB.
+                    score("takeArchive", name, factor, ref, theme.original_image(name, w, factor))
                     high = QImage(str(folder / "2x" / Path(row["file"]).name))
-                    self_rect = QRectF(0,0,w,h)
-                    def reduce(p):
+                    if high.colorSpace().isValid():
+                        high = high.convertedToColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))
+                    def draw_reference(p):
                         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-                        p.drawImage(self_rect,high)
-                    score("takeCentred", name, factor, render(w,h,1,reduce), result)
+                        p.drawImage(QRectF(0, 0, w, h), high)
+                    ref = render(w, h, factor, draw_reference)
+                score("color", name, factor, ref, result)
             else:
                 for mode in ("vector", "mask"):
                     score(mode, name, factor, ref, monochrome(name, w, h, factor, mode == "vector"))
@@ -175,7 +175,10 @@ class GlyphTests(unittest.TestCase):
     def test_source_catalog(self):
         self.assertEqual(BUNDLE["source"]["glyphs"]["revision"], "f57b46968b81fbf4bed287fe6e5ee68eb65639bc")
         self.assertEqual(len(theme.SYMBOLS), 202)
-        self.assertEqual(len(theme.GLYPHS), 182)
+        self.assertEqual(theme._LIBRARY["revision"], "81b45fb3f5818812ffa73ea0c754b34aabda4469")
+        self.assertEqual(set(theme._LIBRARY["vectors"]), {
+            "libraryHome","projectCards","projectFolder","importCard","cardGrid","editTrace","plusCircle"})
+        self.assertEqual(len(theme.GLYPHS), 189)
         self.assertEqual(len(BUNDLE["alpha"]), 6710)
         self.assertTrue(all(theme.symbol_kind(key) == name for key, name in theme.SYMBOLS.items()))
         self.assertTrue(all(key not in theme.SYMBOLS for key in ("lock", "unlock", "hand")))
@@ -213,23 +216,14 @@ class GlyphTests(unittest.TestCase):
         result = measure()
         for scale in (1, 2):
             for mode, count in (("mask", 219), ("color", 53), ("signature", 2), ("providers", 6),
-                                ("indicators",540)):
+                                ("indicators",540), ("takeArchive", 14)):
                 m = result["counts"][f"{mode}.{scale}x"]
-                resampled = 6 if mode=="color" and scale==1 else 0
-                self.assertEqual((m["identical"], m["different"]), (count-resampled, resampled))
-        for mode in ("takeArchive", "takeCentred"):
-            m = result["counts"][f"{mode}.1x"]
-            self.assertEqual((m["identical"], m["different"]), (6,0))
+                self.assertEqual((m["identical"], m["different"]), (count, 0), (mode, scale))
         # The second group contains duplicate, separately rendered control
         # samples. Only differences already present between Mac runs are valid.
         expected = BUNDLE["source"]["controls"]["repeatDifferences"]
-        centred = {f"take.{state}.{tone}/38/1" for state in ("ready.false","ready.true","disabled")
-                   for tone in ("light","dark")}
-        self.assertEqual(set(result["differences"]), set(expected)|centred)
+        self.assertEqual(set(result["differences"]), set(expected))
         for key, observed in result["differences"].items():
-            if key in centred:
-                self.assertEqual(observed["category"], "color")
-                continue
             self.assertEqual(observed["category"], "templates")
             for field in ("changedPixels", "maximumAlphaDelta"):
                 self.assertEqual(observed[field], expected[key][field])

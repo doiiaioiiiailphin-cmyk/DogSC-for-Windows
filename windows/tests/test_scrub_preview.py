@@ -86,6 +86,45 @@ class ScrubPreview(unittest.TestCase):
         m.seek(.4)
         self.assertTrue(until(lambda: m.canvas.frame is not None and m.canvas.frame is not old))
 
+    def test_first_frame_and_late_replay_after_seek(self):
+        m=self.m
+        with patch.object(m.preview,"submit"):
+            m.seek(m.doc.duration)
+            m.play()
+            old=m.epoch
+            self.assertEqual(m.starting_epoch,old)
+            self.assertFalse(m.clock.isActive())
+            m.seek(.35)
+            m._show_frame(m.canvas.frame,0.,m.render_rev,old)
+            self.assertFalse(m.playing)
+            self.assertAlmostEqual(m.doc.position,.35)
+            m.play()
+            m._show_frame(m.canvas.frame,0.,m.render_rev,old)
+            self.assertFalse(m.clock.isActive())
+            m._show_frame(m.canvas.frame,.35,m.render_rev,m.epoch)
+            self.assertIsNone(m.starting_epoch)
+            self.assertTrue(m.clock.isActive())
+            m.pause()
+
+    def test_timeline_thumb_reverses_from_presented_position(self):
+        saved=app.property("dogsc.reducedMotion")
+        app.setProperty("dogsc.reducedMotion",False)
+        self.addCleanup(app.setProperty,"dogsc.reducedMotion",saved)
+        bar=self.w.mode_thumb
+        buttons=self.w.buttons
+        buttons["select"].click()
+        bar.slide.setCurrentTime(bar.slide.duration())
+        buttons["hand"].click()
+        bar.slide.setCurrentTime(70)
+        x=bar.presented().x()
+        self.assertLess(buttons["select"].x(),x)
+        self.assertLess(x,buttons["hand"].x())
+        buttons["cut"].click()
+        self.assertAlmostEqual(bar.presented().x(),x)
+        app.setProperty("dogsc.reducedMotion",True)
+        buttons["select"].click()
+        self.assertEqual(bar.presented().x(),buttons["select"].x())
+
     def scrub(self,mode,*,playing=False):
         m,t=self.m,self.t
         target=m.slider if mode=="progress" else t

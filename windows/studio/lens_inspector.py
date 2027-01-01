@@ -64,7 +64,7 @@ class TextureTile(QAbstractButton):
         self.setChecked(key==grid.target.values["texture"])
         self.setText(tr(title))
         self.setAccessibleName(self.text())
-        self.setToolTip(tr("点按恢复原画") if self.isChecked() else self.text())
+        self.setToolTip(tr("再次点按恢复原画") if self.isChecked() else self.text())
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.clicked.connect(self.select)
         self.hover=Motion(self,"micro",lambda _:self.update())

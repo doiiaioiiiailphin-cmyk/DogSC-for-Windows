@@ -289,6 +289,37 @@ class RecorderTests(unittest.TestCase):
     def phase(self, state):
         self.wait(lambda: self.shell.phase == state)
 
+    def test_standalone_bar_taskbar_and_capture_policy(self):
+        s = self.shell
+        s.show_bar()
+        bar = s.bar
+        self.assertEqual(bar.windowType(), Qt.WindowType.Window)
+        self.assertEqual(bar.shortcut.windowType(), Qt.WindowType.Tool)
+        self.assertFalse(bar.excluded or bar.shortcut.excluded)
+        self.assertTrue(bar.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
+        with patch.object(s, "exclude", return_value=True) as policy:
+            s._set_phase("countdown")
+            self.assertTrue(bar.excluded)
+            policy.assert_any_call(bar)
+            s._set_phase("starting")
+            s._set_phase("recording")
+            s._set_phase("paused")
+            self.assertTrue(bar.excluded)
+            s._set_phase("setup")
+            policy.assert_any_call(bar, enabled=False)
+            self.assertFalse(bar.excluded or bar.shortcut.excluded)
+        with patch.object(s, "exclude", return_value=False):
+            s._set_phase("starting")
+            self.assertFalse(bar.excluded)
+            s._set_phase("setup")
+        s.hide_bar()
+        s.show_bar(editor_open=True)
+        self.assertEqual(bar.windowType(), Qt.WindowType.Tool)
+        s.hide_bar()
+        s.show_bar()
+        self.assertEqual(bar.windowType(), Qt.WindowType.Window)
+        self.assertFalse(bar.excluded)
+
     def test_welcome_caption_placement_colors_and_actions(self):
         home = self.shell.home
         replay = home.top.findChild(Action,"welcome.replay")
@@ -480,6 +511,7 @@ class RecorderTests(unittest.TestCase):
         import motion
         s = self.shell
         host = SimpleNamespace(shell=s,editor=None,settings=self.settings,busy=False,quitting=False,
+                               switching=False,bridge=None,stage=None,project_window=None,
                                resources=s.resources,cache_dir=self.root/"cache")
         path=self.root/"Sample.dogscproject"
         with patch.object(app,"alerts",side_effect=AssertionError("unexpected modal")), \
@@ -526,6 +558,15 @@ class RecorderTests(unittest.TestCase):
         self.wait(lambda:not wheel.anim.state().value)
         self.assertEqual(wheel.pos_f,0.)
         self.assertEqual(s.mode,"display")
+
+    def test_programmatic_source_updates_visible_wheel_and_accessibility(self):
+        s = self.shell
+        s.show_bar()
+        wheel = s.bar.wheel
+        for index,mode in enumerate(("display","window","region","device","camera","display")):
+            s.set_mode(mode)
+            self.assertEqual(int(wheel.pos_f) % 5,index % 5)
+            self.assertEqual(wheel.accessibleDescription(),wheel.titles[index % 5])
 
     def test_wheel_width_momentum_and_original_key_transitions(self):
         from PySide6.QtCore import QEvent

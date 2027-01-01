@@ -15,7 +15,7 @@ import ui_motion
 from .paint import countdown_dial, font, glyph, ink, rounded_path, take_indicator, take_key
 from .quality import QualityMeter
 from .widgets import (
-    Action, CENTER, DragGrip, LEFT, Level, Surface, WA, animate, formatted_time,
+    Action, CENTER, DragGrip, LEFT, Level, Surface, TOOL, WA, WINDOW, animate, formatted_time,
     key_press, label, layout, measured_face as _measured_face, screen_for, set_name, within,
 )
 
@@ -353,11 +353,19 @@ class CountValue(Action):
 
 
 class Shortcut(Surface):
+    readable_at_rest = True
+
     def __init__(self, shell, bar):
         self.owner = bar
         super().__init__(shell, 110, 36, radius=13, parent=bar)
         self.setObjectName("recorder.shortcut")
         self.setAccessibleIdentifier("recorder.editorShortcut")
+        self.library = Action(self.c, self.t("项目库", "Project Library"), "line:projects", shell.show_library,
+                              parent=self.body, name="recorder.library", size=12, height=36, isize=15, gap=6)
+        self.library.icon_color = self.c.focus
+        self.library.recorder_feedback()
+        self.separator = QWidget(self.body)
+        self.separator.setStyleSheet(f"background:{self.c.divider}")
         self.action = Action(self.c, "", "", shell.shortcut, parent=self.body,
                              name="recorder.resume", size=12, height=36, isize=15, gap=6)
         self.action.recorder_feedback()
@@ -382,8 +390,11 @@ class Shortcut(Surface):
         else:
             self.action.setToolTip(text)
         width = self.action.fontMetrics().horizontalAdvance(text)+46
-        self.card_size(width, 36)
-        self.action.setGeometry(0, 0, width, 36)
+        first = self.library.fontMetrics().horizontalAdvance(self.library.text())+46
+        self.card_size(first+1+width, 36)
+        self.library.setGeometry(0, 0, first, 36)
+        self.separator.setGeometry(first, 10, 1, 16)
+        self.action.setGeometry(first+1, 0, width, 36)
         self.action.update()
         self.follow()
 
@@ -399,6 +410,8 @@ class Shortcut(Surface):
 
 
 class RecorderBar(Surface):
+    readable_at_rest = True
+
     def __init__(self, shell):
         super().__init__(shell, 358, 56, title=shell.t("DogSC 录制条", "DogSC recorder"))
         self.stroke_card = False
@@ -518,6 +531,15 @@ class RecorderBar(Surface):
             self._entrance.play(start=1.)
 
     def setup(self, position=None):
+        # A standalone bar is the application's taskbar window. Inside the
+        # editor it remains an owned tool, without a second taskbar entry.
+        flags = TOOL if self.shell.editor_open else (
+            WINDOW | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowMinimizeButtonHint
+        )
+        if self.windowType() != (flags & Qt.WindowType.WindowType_Mask):
+            self.setWindowFlags(flags | Qt.WindowType.NoDropShadowWindowHint)
+        if self.isMinimized():
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self._reset_monitor()
         self._anim.stop()
         self.status = "setup"
@@ -537,6 +559,10 @@ class RecorderBar(Surface):
 
     def refresh(self):
         t, prefs = self.t, self.shell.prefs
+        # Programmatic source changes don't pass through ModeWheel.roll().
+        # Leave a wheel-initiated animation intact, including wraparound.
+        if MODES[int(self.wheel.target) % len(MODES)] != self.shell.mode:
+            self.wheel.reset()
         studio = self.shell.mode == "camera"
         device = self.shell.mode == "device"
         self.ready.preview = studio
@@ -892,6 +918,8 @@ class RecorderBar(Surface):
 
 class Guide(Surface):
     """The hint is a separate window so the highlighted bar remains fully usable."""
+    readable_at_rest = True
+
     def __init__(self, shell, bar):
         from .tour import TourCard
         super().__init__(shell, 302, 151, parent=bar, radius=16)

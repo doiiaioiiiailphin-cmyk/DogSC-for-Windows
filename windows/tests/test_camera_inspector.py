@@ -298,6 +298,9 @@ class CameraControls(unittest.TestCase):
         ui=self.ui
         self.assertNotIn("camera",self.w.timeline.available())
         self.assertTrue(ui.inputs["camera_mirror"].isChecked())
+        border=ui.inputs["camera_border"]
+        self.assertAlmostEqual(border.fraction(3),0.38562,places=4)
+        self.assertAlmostEqual(border.from_position(border.fraction(3)),3)
         ui.inputs["camera_shape"].buttons["circle"].click()
         self.assertTrue(until(lambda:"camera_roundness" not in ui.inputs))
         self.assertEqual(ui.values["camera_shape"],"circle")
@@ -314,6 +317,39 @@ class CameraControls(unittest.TestCase):
         ui.inputs["camera_visible"].click()
         self.assertTrue(until(lambda:"camera_shape" in ui.inputs))
 
+    def test_01_position_label_scrub_and_cancel(self):
+        from studio.measured_text import TextBlock
+        from studio.overlays import Anchor
+        ui=self.ui
+        x,y=(ui.inputs["camera_position_"+key] for key in "xy")
+        self.assertEqual((x.height(),y.height()),(30,30))
+        self.assertEqual(x.accessibleName(),"摄像头位置 X 坐标")
+        title=next(t for t in ui.findChildren(TextBlock) if t.isVisible() and t.text()=="摄像头位置")
+        pad=next(o for o in ui.findChildren(Anchor) if o.isVisible())
+        self.assertEqual(title.height(),32)
+        self.assertEqual(pad.mapTo(ui,QPoint()).x()-title.mapTo(ui,QPoint()).x(),78)
+        self.assertEqual(x.mapTo(ui,QPoint()).x()-title.mapTo(ui,QPoint()).x(),140)
+        before=x.value()
+        start=x.rect().center()
+        delta=-30 if before>50 else 30
+        QTest.mousePress(x,Qt.LeftButton,pos=start)
+        QTest.mouseMove(x,start+QPoint(delta,0),delay=10)
+        QTest.mouseRelease(x,Qt.LeftButton,pos=start+QPoint(delta,0))
+        target=before+delta/3
+        self.assertAlmostEqual(x.value(),target)
+        self.assertAlmostEqual(ui.values["camera_layout"]["position"]["x"],target/100)
+        QTest.mouseDClick(x,Qt.LeftButton,pos=start)
+        QTest.keyClicks(x.field,"34.5")
+        self.assertAlmostEqual(x.value(),34.5)
+        QTest.keyClick(x.field,Qt.Key_Escape)
+        self.assertTrue(until(lambda:ui.inputs["camera_position_x"] is not x))
+        self.assertAlmostEqual(ui.inputs["camera_position_x"].value(),target)
+        ui.doc.undo()
+        self.assertTrue(until(lambda:abs(ui.inputs["camera_position_x"].value()-before)<.001))
+        ui.doc.undo(redo=True)
+        self.assertTrue(until(lambda:abs(ui.inputs["camera_position_x"].value()-target)<.001))
+        ui.doc.undo()
+
     def test_02_mask_real_drag(self):
         ui=self.ui
         ui.inputs["camera_framing"].click()
@@ -321,8 +357,15 @@ class CameraControls(unittest.TestCase):
         pad=ui.inputs["camera_framing_pad"]
         ui.viewport.ensureWidgetVisible(pad)
         QTest.qWait(30)
+        self.assertEqual(ui.inputs["camera_focus_x"].parentWidget().height(),30)
+        self.assertEqual(ui.inputs["camera_focus_y"].parentWidget().height(),30)
+        pad.grab()
+        edge=pad._edge_shadow
+        self.assertFalse(edge.isNull())
         ui.inputs["camera_scale"].setValue(165)
         self.assertAlmostEqual(ui.values["camera_scale"],1.65)
+        pad.grab()
+        self.assertIs(pad._edge_shadow,edge)
         center=pad.rect().center()
         QTest.mousePress(pad,Qt.MouseButton.LeftButton,pos=center)
         QTest.mouseMove(pad,center+QPoint(35,23),delay=5)
@@ -406,6 +449,9 @@ class CameraControls(unittest.TestCase):
         ui.inputs["content_scale"].setValue(135)
         self.assertTrue(until(lambda:"video_framing_pad" in ui.inputs))
         self.assertAlmostEqual(ui.item["content_scale"],1.35)
+        self.assertEqual(ui.inputs["focus_y"].parentWidget().height(),30)
+        self.assertEqual(ui.inputs["video_framing_reset"].height(),30)
+        self.assertFalse(ui.inputs["video_framing_pad"].grab().isNull())
         ui.inputs["video_framing_reset"].click()
         self.assertTrue(until(lambda:"video_framing_pad" not in ui.inputs))
         self.assertEqual(ui.item["content_scale"],1.)

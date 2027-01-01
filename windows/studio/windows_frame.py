@@ -10,9 +10,10 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QRawFont
 from PySide6.QtWidgets import (
-    QAbstractButton, QApplication, QLineEdit, QStyle, QWidget,
+    QAbstractButton, QApplication, QLineEdit, QSizePolicy, QStyle, QWidget,
 )
 
+from ui_motion import Motion
 from .theme import STYLE_PAIRS, ink, row
 
 
@@ -131,7 +132,9 @@ class CaptionButton(QAbstractButton):
         self.screening = screening
         self.nc_hover = self.nc_press = False
         self.setObjectName("editor.caption."+action)
-        self.setFixedSize(46,52)
+        self.setFixedWidth(46)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed,QSizePolicy.Policy.Expanding)
+        self.hover = Motion(self,"hover",lambda _:self.update())
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.ArrowCursor)
         self.clicked.connect(lambda:fn())
@@ -143,42 +146,58 @@ class CaptionButton(QAbstractButton):
         self.update()
 
     def paintEvent(self,event):
-        hover = self.underMouse() or self.nc_hover
         down = self.isDown()
+        amount = 1. if down else max(0.,min(1.,self.hover.current))
         dark = bool(self.screening or ink.dark)
         kind = "restore" if self.action=="maximize" and self.owner.isMaximized() else self.action
-        color = QColor("#"+STYLE_PAIRS["title" if hover or self.owner.isActiveWindow()
+        color = QColor("#"+STYLE_PAIRS["title" if amount or self.owner.isActiveWindow()
                                       else "secondary"][int(dark)])
         with QPainter(self) as p:
-            if hover or down:
+            if amount:
+                p.save()
+                p.setOpacity(amount)
                 if kind=="close":
                     fill = QColor("#C42B1C" if not down else "#A32518")
-                    color = QColor("#FFFFFF")
+                    # Only soften the inward corner. Windows clips the outer
+                    # edge when restored and keeps it square when maximized.
+                    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(fill)
+                    p.drawRoundedRect(QRectF(self.rect()).adjusted(0,-7,7,0),7,7)
+                    if amount>=.55:
+                        color = QColor("#FFFFFF")
                 else:
                     fill = QColor("#FFFFFF" if dark else "#000000")
                     fill.setAlphaF(.095 if down else .064)
-                p.fillRect(self.rect(),fill)
+                    p.fillRect(self.rect(),fill)
+                p.restore()
             path = _symbol(self.glyphs[kind])
             if path is None:
                 icon = self.style().standardIcon(self.fallback[kind])
-                icon.paint(p,self.rect().adjusted(15,18,-15,-18))
+                box = QRect(0,0,16,16)
+                box.moveCenter(self.rect().center())
+                icon.paint(p,box)
             else:
                 p.setRenderHint(QPainter.RenderHint.Antialiasing)
                 p.translate(QRectF(self.rect()).center())
                 p.fillPath(path,color)
 
+    def _highlight(self,active):
+        if self.hover.end != float(active):
+            self.hover.play(float(active))
+
     def enterEvent(self,event):
-        self.update()
+        self._highlight(True)
         super().enterEvent(event)
 
     def leaveEvent(self,event):
-        self.update()
+        self._highlight(self.nc_hover)
         super().leaveEvent(event)
 
     def set_nc_hover(self, value):
         if self.nc_hover != value:
             self.nc_hover = value
-            self.update()
+            self._highlight(value or self.underMouse())
 
     def press_caption(self):
         self.nc_press = True
@@ -215,7 +234,8 @@ class CaptionButtons(QWidget):
     def __init__(self, owner, parent=None, *, screening=False):
         super().__init__(parent)
         self.setObjectName("editor.caption")
-        self.setFixedSize(self.width_hint,52)
+        self.setFixedWidth(self.width_hint)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed,QSizePolicy.Policy.Expanding)
         controls = row(self)
         self.minimize = CaptionButton(owner,"minimize",owner.showMinimized,screening)
         self.maximize = CaptionButton(owner,"maximize",owner.toggle_max,screening)
@@ -254,18 +274,22 @@ def hit_test(editor, point, maximized):
     if editor.isFullScreen():
         return 1
     x,y = point.x(),point.y()
+    title = _title(editor)
+    local = title.mapFrom(editor,point) if title else None
+    in_title = title is not None and title.rect().contains(local)
+    target = title.childAt(local) if in_title else None
     if not maximized:
         edge = 6
         left,right = x<edge,x>=editor.width()-edge
         top,bottom = y<edge,y>=editor.height()-edge
         if left: return 13 if top else 16 if bottom else 10
         if right: return 14 if top else 17 if bottom else 11
-        if top: return 12
+        # Keep the resize corners and the draggable top edge, but let each
+        # caption button receive input up to its visible top boundary.
+        if top and not isinstance(target,CaptionButton): return 12
         if bottom: return 15
-    title = _title(editor)
-    if not title or not title.rect().contains(title.mapFrom(editor,point)):
+    if not in_title:
         return 1
-    target = title.childAt(title.mapFrom(editor,point))
     if target is title.caption.maximize:
         return 9  # HTMAXBUTTON for Windows 11 Snap Layouts
     if isinstance(target,(QAbstractButton,QLineEdit)):

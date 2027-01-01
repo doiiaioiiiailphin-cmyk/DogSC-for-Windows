@@ -5,7 +5,7 @@ from __future__ import annotations
 from math import ceil
 
 from PySide6.QtCore import QEvent, QRectF, Qt, Signal
-from PySide6.QtGui import QPainter, QPalette
+from PySide6.QtGui import QPainter, QColor
 from PySide6.QtWidgets import (
     QButtonGroup,
     QGraphicsOpacityEffect,
@@ -22,7 +22,7 @@ from .asset_chrome import between, tone
 from .button_surfaces import install
 from .measured_text import draw_line, _run
 from .parameters import ParameterSlider
-from .theme import glyph, icon, ink, row, tool, tr
+from .theme import glyph, icon, ink, row, tool, tr, search_field_style
 
 
 def inline_name_style():
@@ -151,7 +151,7 @@ class _SearchSurface(QWidget):
     def paintEvent(self, event):
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.fillPath(continuous(QRectF(self.rect()), 9), tone("controlWell"))
+            painter.fillPath(continuous(QRectF(self.rect()), 9), QColor("#212121" if ink.dark else "#efefef"))
 
 
 class _Count(QLabel):
@@ -190,13 +190,8 @@ class MediaSearch(QWidget):
         self.field = QLineEdit()
         self.field.setPlaceholderText(tr("搜索素材"))
         self.field.setAccessibleName(tr("搜索素材"))
-        self.field.setStyleSheet(
-            "QLineEdit,QLineEdit:focus{background:transparent;padding:0;border:0;font-size:13px;min-height:0;}"
-        )
-        if ink.dark:
-            palette = self.field.palette()
-            palette.setColor(QPalette.ColorRole.PlaceholderText, tone("mark"))
-            self.field.setPalette(palette)
+        self.field.setStyleSheet(search_field_style())
+        self.field.setTextMargins(-2,0,0,0)
         self.field.setFixedHeight(18)
         self.field.setMinimumWidth(0)
         self.field.installEventFilter(self)
@@ -366,7 +361,7 @@ class _Indicator(QWidget):
         self.selected = selected
         self.buttons = {}
         self.group = QButtonGroup(self)
-        self.slide = Motion(self, "panel", lambda _: self.update(), start=1.0)
+        self.slide = Motion(self, "snappy", lambda _: self.update(), start=1.0)
         self.origin = QRectF()
 
     def select(self, key):

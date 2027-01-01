@@ -88,6 +88,7 @@ class Editor(Workspace,EditorOperations, QMainWindow):
         self._opened_package = self.source/"project.json" if self.source.is_dir() else self.source
         self._opened_signature = signature(self._opened_package)
         self._auto_job = None
+        self._autosave_error = ""
         self._manual_save = False
         self._last_title = ""
         self._pending_feedback = ""
@@ -122,6 +123,8 @@ class Editor(Workspace,EditorOperations, QMainWindow):
         self.left = panel("tools")
         side = row(self.left)
         self.rail = Rail()
+        if manager := getattr(getattr(host, "shell", None), "_updates", None):
+            self.rail.attach_updates(manager)
         side.addWidget(self.rail)
         self.divider = line(True)
         side.addWidget(self.divider)
@@ -130,7 +133,9 @@ class Editor(Workspace,EditorOperations, QMainWindow):
         self.library.setMaximumWidth(480)
         side.addWidget(self.library)
         self.split.addWidget(self.left)
-        self.monitor = Monitor(doc, self.cache_dir / "mix")
+        # Construct the inspectors and all UI icons before initializing two
+        # parallel video decoders. The first render uses the final canvas size.
+        self.monitor = Monitor(doc, self.cache_dir / "mix", defer_preview=True)
         self.split.addWidget(self.monitor)
         self.inspector = Inspector(doc,self.settings)
         self.split.addWidget(self.inspector)
@@ -164,7 +169,7 @@ class Editor(Workspace,EditorOperations, QMainWindow):
         from .motion_editor import MotionEditor
         self.motion_editor = MotionEditor(self)
         from .background import BackgroundExport
-        self.background_export=BackgroundExport(self)
+        self.background_export=BackgroundExport(self, self.header.options.check_progress)
         self.doc.changed = self.document_changed
         self.doc.lock_notice = self.notify
         self.apply_settings()
@@ -177,6 +182,8 @@ class Editor(Workspace,EditorOperations, QMainWindow):
         from .editor_tour import EditorTour
         self.tour=EditorTour(self)
         self.cache_timer.start(450)
+        self.monitor.defer_preview = False
+        QTimer.singleShot(0, self.monitor, self.monitor.request)
 
     def _toolbar(self, lower):
         self.bar = panel()
@@ -214,6 +221,8 @@ class Editor(Workspace,EditorOperations, QMainWindow):
             b.setFixedHeight(27)
             self.modes.addButton(b)
         self.buttons["select"].setChecked(True)
+        from .segmented import SelectionThumb
+        self.mode_thumb = SelectionThumb(group,self.modes.buttons())
         layout.addWidget(group)
         layout.addSpacing(8)
         add("undo", "timeline.undo", "撤销  Ctrl+Z")
@@ -249,6 +258,7 @@ class Editor(Workspace,EditorOperations, QMainWindow):
             b.setFixedHeight(27)
             self.view_modes.addButton(b)
         self.buttons["thumb"].setChecked(True)
+        self.display_thumb = SelectionThumb(group,self.view_modes.buttons())
         layout.addWidget(group)
         layout.addSpacing(2)
         add("snap", "timeline.magnet", "吸附  N", w=29,check=True)
@@ -278,7 +288,8 @@ class Editor(Workspace,EditorOperations, QMainWindow):
     def _connect(self):
         self.rail.switch.connect(self.activate_page)
         self.rail.record.connect(lambda: self.invoke("record"))
-        self.rail.projects.connect(lambda: self.file_menu(self.rail))
+        from .recent_projects import show_recent
+        self.rail.projects.connect(lambda: show_recent(self))
         self.library.collapse.connect(self.collapse_library)
         self.library.selected.connect(self.open_item)
         self.library.addAsset.connect(lambda p, d, span: self.add_media(p, self.doc.position, d, span))
@@ -380,6 +391,13 @@ class Editor(Workspace,EditorOperations, QMainWindow):
         self.monitor.refresh()
 
     def refresh_shortcut_hints(self):
+        from .keymap import labels
+        keys=labels(self._shortcuts)
+        self.monitor.refresh_transport_help()
+        self.library.collapse_button.setToolTip(tr("收起（Ctrl+Alt+L）").replace("Ctrl+Alt+L",keys.get("sidebar","Ctrl+Alt+L")))
+        self.header.settings_button.setToolTip(tr("设置（Ctrl+,）").replace("Ctrl+,",keys.get("settings","Ctrl+,")))
+        if self.monitor.canvas.crop is None:
+            self.header.export.setToolTip(tr("导出成片（Ctrl+E）").replace("Ctrl+E",keys.get("export","Ctrl+E")))
         self.update_timeline_buttons()
         self.monitor_mode.sync_key()
         self.marker_control.refresh()
@@ -511,7 +529,13 @@ class Editor(Workspace,EditorOperations, QMainWindow):
         if not self._timeline_height:
             self.reflow()
         if name in ("撤销", "重做", "删除", "分割", "插入", "合并切口", "添加", "粘贴", "取消", "剪掉范围"):
-            self.inspector.selection()
+            # Restoring a setting has no selection change. Keep the current
+            # inspector and scroll position while rebinding to the snapshot.
+            if (name in ("撤销","重做","取消") and not self.doc.selection
+                    and self.inspector.is_style and self.inspector.back_target is None):
+                self.inspector.refresh(True)
+            else:
+                self.inspector.selection()
             if self.library.media is not None:
                 self.library._populate()
         if name=="按键提示" and "key_actions" in self.inspector.inputs:
@@ -591,17 +615,31 @@ class Editor(Workspace,EditorOperations, QMainWindow):
 
 
     def file_menu(self, where, pos=None):
+        from .theme import MenuLiteral
+        from .keymap import labels
+        from project_locations import exports,open_folder
+        keys=labels(self._shortcuts)
+        def command(name,key):
+            shortcut=keys.get(key)
+            return MenuLiteral(tr(name)+("\t"+shortcut if shortcut else ""))
+        available=self.host.project_available() and not self.host.switching
         items = [
-            ("打开项目…", lambda: self.invoke("open"), "folder"),
-            ("保存项目", lambda: self.invoke("save"), "storage"),
-            ("另存为…", lambda: self.invoke("save_as"), "duplicate"),
-            ("导入录制工程", lambda: self.invoke("import_project"), "folderAdd"),
-            ("导入素材", lambda: self.invoke("import_asset"), "photoAdd"),
+            (MenuLiteral(tr("新建项目…")+"\tCtrl+N"), (lambda:self.host.show_library(create=True)) if available else None,"plus"),
+            ("项目库", self.host.show_library if available else None, "cardGrid"),
+            (command("打开项目…","open"), lambda: self.invoke("open"), "folder"),
+            (command("导入录屏项目…","import_project"), lambda: self.invoke("import_project"), "folderAdd"),
+            (command("导入素材","import_asset"), lambda: self.invoke("import_asset"), "photoAdd"),
+            (command("保存项目","save"), lambda: self.invoke("save"), "storage"),
+            (command("另存为…","save_as"), lambda: self.invoke("save_as"), "duplicate"),
+            (command("导出成片…","export"),lambda:self.invoke("export")),
+            None,
+            ("打开项目文件夹",lambda:open_folder(self.host.recordings)),
+            ("打开导出文件夹",lambda:open_folder(exports(self.settings))),
             None,
             ("主页", lambda: self.invoke("home"), "projects"),
-            ("显示或隐藏录制条", lambda: self.invoke("record"), "record"),
+            (command("显示或隐藏录制条","record"), lambda: self.invoke("record"), "record"),
             ("编辑与导出", lambda: self.invoke("preferences"), "sliders"),
-            ("快捷键", lambda: self.invoke("shortcuts"), "keyboard"),
+            (command("快捷键","shortcuts"), lambda: self.invoke("shortcuts"), "keyboard"),
         ]
         recent = [p for p in self.host.recent() if p != self.source][:7]
         if recent:
@@ -609,13 +647,14 @@ class Editor(Workspace,EditorOperations, QMainWindow):
             for p in recent:
                 items.append(
                     (
-                        (p.parent.stem if p.name == "project.json" else p.stem)[:46],
+                        MenuLiteral((p.parent.stem if p.name == "project.json" else p.stem)[:46]),
                         lambda p=p: self.host.open_file(p),
                         "clock",
                     )
                 )
-        items.extend([None, ("关闭剪辑台", self.close, "close"), ("退出 DogSC", self.host.quit_app)])
-        menu(where, items, pos)
+        items.extend([None, (command("关闭剪辑台","close"), self.close, "close"),
+                      (MenuLiteral(tr("退出 DogSC")+"\tCtrl+Q"), self.host.quit_app)])
+        return menu(where, items, pos)
 
     def context_menu(self, pos, item, t):
         from .timeline_menu import context_menu

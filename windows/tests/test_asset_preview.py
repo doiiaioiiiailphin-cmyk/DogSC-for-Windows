@@ -554,6 +554,12 @@ class SourcePreview(unittest.TestCase):
         left = Qt.MouseButton.LeftButton
         point = QPoint(round(picture.x() + picture.width()/5) - 5, round(picture.center().y()))
         self.assertEqual(view._handle(view.item(0), point)[3], "left")
+        from PySide6.QtGui import QHelpEvent
+        from PySide6.QtWidgets import QToolTip
+        for pos,title in ((point,"入点"),(QPoint(round(picture.x()+picture.width()*.6),point.y()),"出点")):
+            app.sendEvent(target,QHelpEvent(QEvent.Type.ToolTip,pos,target.mapToGlobal(pos)))
+            self.assertEqual(QToolTip.text(),title+" · 按住 Alt 拖动微调，双击恢复整段")
+            QToolTip.hideText()
         QTest.mousePress(target, left, pos=point)
         for dx, modifiers in ((7, Qt.KeyboardModifier.NoModifier), (16, Qt.KeyboardModifier.AltModifier)):
             pos = point + QPoint(dx, 0)
@@ -827,7 +833,13 @@ class SourcePreview(unittest.TestCase):
         self.assertEqual(shelf.targets(), [])
         shelf.folder(key)
         choices = shelf._organize_actions(paths)[1][1]
-        self.assertEqual(choices, [("A&&B", None)])
+        self.assertEqual(choices, [("A&B", None)])
+        from studio.theme import _menu_items, MenuLiteral
+        self.assertIsInstance(choices[0][0], MenuLiteral)
+        destination = QMenu()
+        _menu_items(destination, choices)
+        self.assertEqual(destination.actions()[0].text(), "A&&B")
+        self.assertFalse(destination.actions()[0].isEnabled())
         view.selectAll()
         header = shelf.folder_header
         header.dropEvent(Drop(*args))

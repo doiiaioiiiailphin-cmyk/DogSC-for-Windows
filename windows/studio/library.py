@@ -125,13 +125,26 @@ class Rail(QWidget):
         self.project_btn.setParent(self)
         self.project_btn.setStyleSheet("QToolButton{border:0;background:transparent;padding:0;}")
         install(self.project_btn, "toolbar")
+        self.update_btn = None
+
+    def attach_updates(self, manager):
+        from .update_card import UpdateButton
+        self.update_btn = UpdateButton(self, manager)
+        self.layout_buttons()
 
     def tick(self, pos):
         self.position = pos
         self.update()
 
     def resizeEvent(self, ev):
+        self.layout_buttons()
+
+    def layout_buttons(self):
         height = self.height() - 80
+        if self.update_btn:
+            self.update_btn.move(12, height - 40)
+            if self.update_btn.active:
+                height -= 40
         self.strip.setGeometry(0, 0, self.width(), height)
         compact = height < 380
         gap = 4 if compact else 8
@@ -228,6 +241,7 @@ class Library(QWidget):
         self.header_actions = HeaderActions(self)
         top.addWidget(self.header_actions)
         collapse = tool("sidebar", "收起素材面板", self.collapse.emit, 30, 16)
+        self.collapse_button = collapse
         collapse.setToolTip(tr("收起（Ctrl+Alt+L）"))
         collapse.setStyleSheet("QToolButton{background:transparent;padding:0;}")
         top.addWidget(install(collapse, "toolbar"))
@@ -296,6 +310,13 @@ class Library(QWidget):
     def _populate(self):
         if self.shelf:
             self.shelf.populate()
+
+    def reveal_recording(self, path):
+        self.window().switch("media")
+        if path:
+            self.shelf.reveal(path, kind="recording")
+        else:
+            self._populate()
 
     def reveal(self, path):
         if self.sounds is not None:

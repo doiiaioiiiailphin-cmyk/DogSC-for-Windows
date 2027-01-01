@@ -22,8 +22,7 @@ def _mark(symbol, size, color):
 
 
 def _metadata(item):
-    length = max(0,int(item.get("source_duration") or 0))
-    parts = [f"{length//60}:{length%60:02d}"]
+    parts = [recordings.recording_duration(item.get("source_duration"))]
     width, height = item.get("width"),item.get("height")
     if width and height:
         parts.append(f"{int(width)} × {int(height)}")

@@ -22,6 +22,10 @@ ALIASES={"micro":"contact","hover":"contact","lift":"standard","panel":"standard
 def source():
     file=ZipFile(ASSET)
     table=json.loads(file.read("motion.json"))
+    library=json.loads((ASSET.parent/"studio"/"project_assets.json").read_bytes())
+    if library["hz"] != table["hz"]:
+        raise ValueError("Unexpected SwiftUI sampling rate")
+    table["values"].update(library["springs"])
     return file,table["hz"],table["values"]
 
 

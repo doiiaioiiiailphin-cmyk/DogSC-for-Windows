@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QLabel, QLineEdit, QScro
 from .app_dialog import DialogButton, DocumentSheet, alpha, identify, text_label
 from .measurements import data, measured, ui
 from .keymap import ACTIONS, bindings, key_label, portable, resolve
-from .theme import col, font, icon, ink, row, tool, tr
+from .theme import col, font, icon, ink, row, tool, tr, search_field_style
 
 
 # The source action identifiers also serve as accessibility IDs. Runtime
@@ -347,12 +347,13 @@ class ShortcutReference(QWidget):
         search.setFixedHeight(32)
         search.setObjectName("shortcutSearch")
         search.setStyleSheet("QFrame#shortcutSearch{border-radius:9px;background:"+
-                             alpha(ink.title,.058).name(QColor.NameFormat.HexArgb)+";}")
+                             ("#212121" if ink.dark else "#efefef")+";}")
         search_row = row(search,(10,0,10,0),7)
         search_row.addWidget(_mark("search",15,ink.secondary))
         self.query = QLineEdit()
         self.query.setPlaceholderText(tr("搜索快捷键或操作"))
-        self.query.setStyleSheet("QLineEdit,QLineEdit:focus{font-size:13px;background:transparent;border:0;padding:0;}")
+        self.query.setStyleSheet(search_field_style())
+        self.query.setTextMargins(-2,0,0,0)
         if ink.language=="zh":
             self.query.setFixedHeight(16)
         self.query.textChanged.connect(self.filter)
@@ -509,7 +510,7 @@ class ShortcutReference(QWidget):
 
     def _reserved(self):
         reserved = set(self._recording_keys().values())
-        reserved.update(("Ctrl+Space","Ctrl+0","Ctrl+Q","Ctrl+Shift+Z","Alt+F4"))
+        reserved.update(("Ctrl+N","Ctrl+Space","Ctrl+0","Ctrl+Q","Ctrl+Shift+Z","Alt+F4"))
         if self.fields["back"].value != "Ctrl+[":
             reserved.add("Ctrl+[")
         return reserved

@@ -206,6 +206,7 @@ class Surface(QWidget):
     moved = Signal()
     dismissed = Signal()
     dissolve = False
+    readable_at_rest = False
 
     def __init__(self, shell, width, height, *, radius=14, flags=TOOL, parent=None, pad=17, title="DogSC"):
         super().__init__(parent, flags | Qt.WindowType.NoDropShadowWindowHint)
@@ -304,7 +305,16 @@ class Surface(QWidget):
 
     def showEvent(self, ev):
         super().showEvent(ev)
-        self.excluded = self.shell.exclude(self)
+        self.sync_capture_policy()
+
+    def sync_capture_policy(self):
+        # Display affinity applies to every screenshot tool on Windows. Only
+        # opt in non-sensitive UI. Camera previews and notes stay protected.
+        if self.readable_at_rest and self.shell.phase in ("idle", "home", "setup"):
+            if self.excluded and self.shell.exclude(self, enabled=False):
+                self.excluded = False
+        else:
+            self.excluded = self.shell.exclude(self)
 
     def hideEvent(self, ev):
         if self._transition:

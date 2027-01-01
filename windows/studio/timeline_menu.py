@@ -41,6 +41,9 @@ def toolbar_help(editor):
     describe("hand","平移","平移（%@） · 拖动查看其他位置，按 %@ 或 Esc 回到选择","tool.hand",bindings.get("hand","H"),select)
     describe("undo","撤销","撤销（Ctrl+Z）")
     describe("redo","重做","重做（Ctrl+Y）")
+    for action,default in (("undo","Ctrl+Z"),("redo","Ctrl+Y")):
+        button=editor.buttons[action]
+        button.setToolTip(button.toolTip().replace(default,bindings.get(action,default)))
     describe("thumb","画面","片段显示画面缩略图与波形","display.film")
     describe("wave","波形","片段显示放大的音频波形","display.waveform")
     describe("voice","录制旁白","从播放头录制旁白","voiceover")
@@ -532,19 +535,33 @@ def _position_child(parent,action,child):
     child.move(max(bounds.left(),x),max(bounds.top(),min(y,bounds.bottom()+1-6-child.height())))
 
 
-def menu(parent,items,point=None,*,lane=None):
+def menu(parent,items,point=None,*,lane=None,anchor=None):
     """Timeline AXMenu metrics from editor-keys/context, in both appearances."""
-    from PySide6.QtCore import Qt, QPoint, QTimer
-    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtCore import Qt, QPoint, QTimer, QRectF
+    from PySide6.QtGui import QGuiApplication, QPainter
     from PySide6.QtWidgets import QMenu
-    from .theme import _menu_items, ink
-    popup = QMenu(parent)
+    from .theme import _menu_items, context_menu_style, ink, glyph
+
+    class FlyoutMenu(QMenu):
+        def paintEvent(self,event):
+            super().paintEvent(event)
+            with QPainter(self) as p:
+                p.setRenderHint(QPainter.RenderHint.Antialiasing)
+                for a in self.actions():
+                    if not a.menu() or not a.isVisible():
+                        continue
+                    box=self.actionGeometry(a)
+                    p.save()
+                    p.translate(box.right()-16,box.y()+box.height()/2)
+                    p.rotate(-90)
+                    glyph(p,"chevronDown",QRectF(-7,-7,14,14),
+                          "white" if a==self.activeAction() else fg if a.isEnabled() else dim)
+                    p.restore()
+
+    popup = FlyoutMenu(parent)
     popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-    # Neutral material and text samples from editor-timeline-context/primary-at
-    # and editor-keys/context. The real AppKit material also blurs its backdrop.
-    bg,fg,dim,line=(("#141416","#dbdbdc",ink.dim,ink.divider) if ink.dark else
-                    ("#f2f2f3","#252525","#b3b3b4","#d9d9da"))
+    fg,dim=("#dbdbdc",ink.dim) if ink.dark else ("#252525","#b3b3b4")
     # A full-width closing bracket already provides most of the trailing
     # white space in the track-clear menu (editor-timeline-context-more).
     trailing=16
@@ -558,22 +575,32 @@ def menu(parent,items,point=None,*,lane=None):
         elif len(items)==1:
             # AppKit's proportional "1" has a narrower advance.
             trailing=max(3,6-2*items[0][0].rsplit("（",1)[-1].count("1"))
-    popup.setStyleSheet(
-        f"QMenu{{font-size:13px;padding:5px 0;border:none;border-radius:14px;background:{bg};color:{fg}}}"
-        f"QMenu::item{{padding:3px {trailing}px 4px 16px}}"
-        f"QMenu::item:selected{{background:#0064e1;color:white;margin:0 5px;border-radius:7px;"
-        f"padding:3px {max(0,trailing-5)}px 4px 11px}}"
-        f"QMenu::item:disabled{{color:{dim}}}"
-        f"QMenu::separator{{margin:5px 16px;background:{line}}}")
+    popup.setStyleSheet(context_menu_style(trailing,custom_arrow=True))
     _menu_items(popup,items)
     _shortcut_labels(popup)
     for page in (popup,*popup.findChildren(QMenu)):
+        # QMenu positions the icon before the item's left padding. Keep the
+        # check and folder glyphs inside the rounded edge in icon-bearing menus.
+        if any(not a.icon().isNull() for a in page.actions()):
+            page.setProperty("hasMenuIcons",True)
+            # Folder pickers reserve a wider gutter than the checkmark column.
+            inset=13 if page.property("menuHasUserItems") else 0
+            if inset:
+                page.setMinimumWidth(61)
+            page.setStyleSheet(page.styleSheet()+
+                'QMenu[hasMenuIcons="true"]{padding:5px 5px;}'
+                f'QMenu[hasMenuIcons="true"]::item{{height:24px;padding:0 5px 0 {inset}px;}}'
+                f'QMenu[hasMenuIcons="true"]::item:selected{{margin:0;padding:0 5px 0 {inset}px;}}'
+                'QMenu[menuHasUserItems="true"]::icon{padding-left:22px;}')
         for action in page.actions():
             if action.isSeparator():
                 action.setEnabled(False)
             child=action.menu()
             if child is not None:
                 child.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+                if action.text()==tr("排序"):
+                    page.setMinimumWidth(89)
+                    child.setMinimumWidth(91)
                 if action.text()==tr("仅粘贴"):
                     from ui_fonts import ui_width
                     child.setMinimumWidth(32+max((ui_width(popup.font(),a.text()) for a in child.actions()),default=0))
@@ -581,13 +608,22 @@ def menu(parent,items,point=None,*,lane=None):
                 # title in the AppKit submenu. Retain the checked QAction state.
                 child.setStyleSheet(
                     "QMenu::indicator{width:0px;height:0px}"
-                    "QMenu::item{padding:3px 14px 4px 16px}"
-                    "QMenu::item:selected{margin:0 5px;padding:3px 9px 4px 11px}")
+                    "QMenu::item{height:24px;padding:0 14px 0 16px}"
+                    "QMenu::item:selected{margin:0 5px;padding:0 9px 0 11px}")
                 def place(p=page,a=action,c=child):
                     QTimer.singleShot(0,c,lambda:_position_child(p,a,c))
                 child.aboutToShow.connect(place)
     # Size before showing so Qt can keep the menu inside the active screen.
-    if lane is not None:
+    if anchor is not None:
+        from ui_popups import DismissOnTrigger
+        popup.anchor_rect=anchor
+        DismissOnTrigger(popup,parent)
+        point=parent.mapToGlobal(anchor.bottomLeft().toPoint())+QPoint(0,2)
+        screen=QGuiApplication.screenAt(point) or parent.screen()
+        height=popup.sizeHint().height()
+        if screen and point.y()+height>screen.availableGeometry().bottom()+1-6:
+            point=parent.mapToGlobal(anchor.topLeft().toPoint())-QPoint(0,height+2)
+    elif lane is not None:
         # TimelineLaneMenu anchors to the eye/sound button, not to the
         # pointer. Keep the 20 x 22 control visible when opening above it.
         screen=QGuiApplication.screenAt(lane) or parent.screen()
@@ -617,6 +653,11 @@ def context_menu(editor,pos,item,t):
     if item is None and len(editor.doc.selected())>1:
         pos=pos+QPoint(0,5)
     popup=menu(editor.timeline,_with_shortcuts(editor,items),pos)
+    for action in popup.actions():
+        if action.text().split("\t",1)[0]==tr("复制到画面叠加"):
+            action.setToolTip(tr("保留主轨片段，在相同时间创建静音副本"))
+            popup.setToolTipsVisible(True)
+            break
     if item is None:
         split=editor.buttons["split"]
         for action in popup.actions():
@@ -625,6 +666,7 @@ def context_menu(editor,pos,item,t):
                 # distinct visible and accessibility titles for this action.
                 action.setProperty("accessibilityLabel",split.accessibleName())
                 action.setToolTip(split.toolTip())
+                popup.setToolTipsVisible(True)
                 break
     return popup
 

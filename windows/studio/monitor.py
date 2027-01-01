@@ -7,7 +7,7 @@ import time
 from copy import deepcopy
 from PySide6.QtCore import QEvent, Qt, QPointF, QRectF, QTimer, QSignalBlocker, QUrl, Signal
 from PySide6.QtGui import QPainter, QPainterPath, QColor, QPen, QImage, QFontMetrics
-from PySide6.QtWidgets import QWidget, QSizePolicy
+from PySide6.QtWidgets import QAbstractButton, QLabel, QWidget, QSizePolicy
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from ui_motion import Motion
 from .theme import panel, col, row, label, tool, button, SeekSlider, menu, ink, symbol, tr, font
@@ -488,6 +488,58 @@ class Canvas(Picking,QWidget):
         super().leaveEvent(ev)
 
 
+class _PlaybackTime(QLabel):
+    def paintEvent(self,event):
+        from .measured_text import draw_line
+        with QPainter(self) as painter:
+            painter.setPen(self.palette().windowText().color())
+            draw_line(painter,QRectF(self.rect()),self.text(),14,500,
+                      mono=True,minimum_scale=.66)
+
+
+class _CompactQuality(QAbstractButton):
+    """EditorPreviewQualityToggle's constrained-width action menu."""
+    def __init__(self,monitor):
+        from .button_surfaces import install
+        super().__init__(monitor)
+        self.monitor=monitor
+        self.setToolTip(tr("预览质量"))
+        self.setAccessibleName(self.toolTip())
+        self.setProperty("glyphName","chevronDown")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clicked.connect(self.open_menu)
+        self.sync()
+        install(self,"toolbarWide",radius=9)
+
+    def sync(self):
+        self.setText(tr("原画" if self.monitor.high else "流畅"))
+        self.setAccessibleDescription(self.text())
+        width=22 if ink.language=="zh" else QFontMetrics(font(11,True)).horizontalAdvance(self.text())
+        self.setFixedSize(width+27,27)
+
+    def open_menu(self):
+        from .editor_tools import action_menu
+        m=self.monitor
+        return action_menu(self,"预览质量",[
+            (b.text(),b.click,"",b.isChecked(),b.toolTip()) for b in (m.smooth_btn,m.orig_btn)
+        ])
+
+    def paintEvent(self,event):
+        from .measured_text import draw_line
+        from .measurements import data
+        from .theme import glyph
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor.fromRgbF(*data()["colors"]["dark" if ink.dark else "light"]["controlWell"]))
+            p.drawRoundedRect(QRectF(self.rect()),8,8)
+            p.setPen(QColor(ink.body))
+            draw_line(p,QRectF(7,0,self.width()-27,27),self.text(),11,600,
+                      Qt.AlignmentFlag.AlignHCenter,minimum_scale=.90)
+            glyph(p,"chevronDown",QRectF(self.width()-17,8.5,10,10),ink.body)
+
+
 class Monitor(QWidget):
     qualityChanged = Signal(bool)
     selected = Signal()
@@ -502,8 +554,9 @@ class Monitor(QWidget):
     canvasOptions = Signal()
     doubleClicked = Signal(object)
 
-    def __init__(self, doc, cache_dir):
+    def __init__(self, doc, cache_dir, *, defer_preview=False):
         super().__init__()
+        self.defer_preview = defer_preview
         self.setObjectName("page")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.doc = doc
@@ -520,6 +573,8 @@ class Monitor(QWidget):
         self.cache = {}
         self.audio_job = None
         self.audio_key = None
+        self.mix_generation = 0
+        self.starting_epoch = None
         self.audio_stream = None
         self.use_stream = False
         self.stream_failed = False
@@ -568,15 +623,17 @@ class Monitor(QWidget):
         self.slider.sliderReleased.connect(self.end_scrubbing)
         self.slider.valueChanged.connect(self.scrub)
         self.slider.setToolTip(tr("拖动定位"))
-        self.time_label = label("")
-        self.duration_label = label("")
-        self.time_label.setStyleSheet(f"font-size:15px;color:{ink.title}")
+        self.time_label = _PlaybackTime()
+        self.duration_label = _PlaybackTime()
+        self.time_label.setStyleSheet(f"font-size:14px;color:{ink.title}")
         self.duration_label.setStyleSheet(f"font-size:14px;color:{ink.secondary}")
-        self.prev_button = tool("previousFrame", "上一帧  ←", lambda: self.step(-1), 30, 15)
-        self.play_button = tool("play", "播放或暂停  Space", self.toggle, 36, 18, ink.sheet)
+        self.prev_button = tool("previousFrame", "上一帧", lambda: self.step(-1), 30, 15)
+        self.play_button = tool("play", "播放", self.toggle, 36, 18, ink.sheet)
         self.play_button.setObjectName("playButton")
         self.play_button.setStyleSheet(f"background:{ink.title};border-radius:18px;")
-        self.next_button = tool("nextFrame", "下一帧  →", lambda: self.step(1), 30, 15)
+        self.next_button = tool("nextFrame", "下一帧", lambda: self.step(1), 30, 15)
+        self.playState.connect(self.refresh_transport_help)
+        self.refresh_transport_help()
         self.mute = tool("speaker", "预览静音", self.toggle_mute, 26, 16)
         from .parameters import ParameterSlider
         self._last_audible = 100.0
@@ -598,17 +655,26 @@ class Monitor(QWidget):
         self.grid_btn.setToolTip(tr("构图参考线，仅预览"))
         self.grid_btn.setProperty("accessibilityIdentifier","editor.monitor.grid")
         self.rate_btn = button("1×", self.select_rate)
+        self.rate_btn.setAccessibleName(tr("预览倍速，不影响成片"))
+        self.rate_btn.setToolTip(tr("预览倍速，不影响成片"))
+        self.rate_btn.setAccessibleIdentifier("editor.monitor.speed")
         self.rate_btn.setStyleSheet("padding:0;font-size:13px;font-weight:600;")
         self.loop_btn = tool("repeatPlayback", "循环播放", self.toggle_loop, 29, 16, check=True)
         self.quality = panel("group")
         pair = row(self.quality, 2, 0)
         self.smooth_btn = button("流畅", lambda: self.set_quality(False), role="segment")
         self.orig_btn = button("原画", lambda: self.set_quality(True), role="segment")
+        self.smooth_btn.setToolTip(tr("降低预览分辨率，播放更流畅"))
+        self.orig_btn.setToolTip(tr("按素材原分辨率预览"))
         for b in (self.smooth_btn, self.orig_btn):
             b.setCheckable(True)
             b.setFixedSize(40,24)
             pair.addWidget(b)
         self.orig_btn.setChecked(True)
+        from .segmented import SelectionThumb
+        self.quality_thumb = SelectionThumb(self.quality,(self.smooth_btn,self.orig_btn))
+        self.quality.setAccessibleName(tr("预览质量"))
+        self.compact_quality = _CompactQuality(self)
         self.wide_btn = tool("wideMonitor", "收起两侧面板", self.toggleWide.emit, 28, 16)
         self.focus_btn = tool("expand", "专注预览", self.toggleFocused.emit, 28, 16)
         self.restore_btn = tool("contract", "返回剪辑（Esc）", self.toggleFocused.emit, 28, 16)
@@ -661,7 +727,8 @@ class Monitor(QWidget):
             self._layout_stage()
 
     def _layout_stage(self):
-        # v0.4.3 EditorView+ToolbarAndStage and EditorCanvasBarMetrics.
+        # EditorProgrammeBarLayout and the constrained footer use the
+        # available monitor width, independent of the overall window size.
         focused = self._focused
         inset = 12 if focused else round(22 - 10*self._compression)
         width = max(1,self.width()-2*inset)
@@ -675,24 +742,39 @@ class Monitor(QWidget):
         row_y = y+17+21
         tools_y = row_y+44 if stacked else row_y
         # EditorProgrammeBarLayout.Widths.centres, measured intrinsic widths.
-        level = 100 + (34 if focused else 0)
+        compact_quality = width < 480
+        divider = width >= 452
+        clock_limit = (510 if self.crop_session.draft.choice else 455) if self.crop_session else 438
+        clock_width = 70 if width < clock_limit else 161
+        level = (26 if width < 390 else 100) + (34 if focused else 0)
+        quality_width = self.compact_quality.width() if compact_quality else 84
+        review = 86 + quality_width + (77 if divider else 61)
         x1 = 0 if stacked else 161+25
         x2 = width if stacked else width-level-25
-        left = 161 if stacked or focused else x1+164
-        right = width-level if stacked or focused else x2-247
+        left = clock_width if stacked or focused else x1+164
+        right = width-level if stacked or focused else x2-review
         middle = min(max(left+12+54,width/2),right-12-54)
         places = {"clock":(0,row_y),"playback":(middle-54,row_y),"level":(width-level,row_y),
-                  "framing":(x1,tools_y),"review":(x2-247,tools_y),"restore":(width-28,row_y)}
+                  "framing":(x1,tools_y),"review":(max(x1+168,x2-review),tools_y),"restore":(width-28,row_y)}
+        review_x=places["review"][0]
+        self.compact_quality.setVisible(compact_quality and not focused and not self.crop_session)
+        self.compact_quality.move(inset+review_x+86,tools_y-13)
         for key,group in self.slots.items():
             x,cy = places[key]
             show = focused if key=="restore" else not (focused and key in ("framing","review"))
             if self.crop_session:
                 show = key == "clock"
             for child,offset,dx,dy in group:
-                child.setVisible(show)
+                visible=show
+                if child is self.duration_label:visible=show and width>=clock_limit
+                if child is self.volume:visible=show and width>=390
+                if child is self.quality:visible=show and not compact_quality
+                if child in (self.wide_btn,self.focus_btn):offset+=review-247
+                child.setVisible(visible)
                 child.move(inset+int(x+offset+.5),cy-dy//2)
-        for index,(line,x) in enumerate(zip(self.rules,(x1-13,x2+12,x2-170,x2-67))):
-            line.setVisible(index == 0 and not stacked if self.crop_session else not focused and (index>=2 or not stacked))
+        for index,(line,x) in enumerate(zip(self.rules,(x1-13,x2+12,review_x+77,review_x+review-67))):
+            visible=index == 0 and not stacked if self.crop_session else not focused and (index>=2 or not stacked)
+            line.setVisible(visible and (index!=3 or divider))
             line.setGeometry(inset+x,tools_y-7,1,15)
         if self.crop_session:
             self.crop_session.bar.layout(inset, width, row_y, tools_y, stacked)
@@ -718,6 +800,22 @@ class Monitor(QWidget):
             self.mute.setToolTip(tr(tip))
             self.mute.setAccessibleName(tr(tip))
 
+    def refresh_transport_help(self,*_):
+        from .keymap import labels, ACTIONS
+        keys=labels(getattr(self.window(),"_shortcuts",{}))
+        def help_text(widget,template,*actions):
+            value=tr(template)
+            for action in actions:
+                key=keys.get(action,ACTIONS[action][1])
+                if key=="Space" and ink.language=="zh":
+                    key="空格"
+                value=value.replace("%@",key,1)
+            widget.setToolTip(value)
+        help_text(self.prev_button,"上一帧（%@） · 后退 5 帧（%@）","prev","prev_five")
+        help_text(self.next_button,"下一帧（%@） · 前进 5 帧（%@）","next","next_five")
+        help_text(self.play_button,"暂停（%@）" if self.playing else "播放（%@）","play")
+        self.play_button.setAccessibleName(tr("暂停" if self.playing else "播放"))
+
     def toggle_loop(self):
         self.loop = self.loop_btn.isChecked()
 
@@ -725,6 +823,9 @@ class Monitor(QWidget):
         self.high = high
         self.smooth_btn.setChecked(not high)
         self.orig_btn.setChecked(high)
+        self.compact_quality.sync()
+        if not self.compact_quality.isHidden():
+            self._layout_stage()
         self.qualityChanged.emit(high)
         self.request()
 
@@ -738,7 +839,7 @@ class Monitor(QWidget):
         self.player.setPlaybackRate(rate)
         self.origin = time.monotonic()
         self.base = self.doc.position
-        if self.playing and self.use_stream:
+        if self.playing and self.starting_epoch is None and self.use_stream:
             self._start_stream()
 
     def _stop_stream(self):
@@ -832,6 +933,8 @@ class Monitor(QWidget):
         signature = fingerprint([audio, tracks, extra, stats, d.get("keys_managed")])
         if signature == self.audio_key:
             return
+        self.mix_generation += 1
+        generation = self.mix_generation
         self.audio_key = signature
         self._stop_stream()
         self.use_stream = False
@@ -854,13 +957,13 @@ class Monitor(QWidget):
         # Loudness matching needs an analysis pass over the entire programme.
         if not self.stream_failed and d["duration"] > STREAM_AFTER and not audio.get("match_loudness"):
             self.use_stream = True
-            if self.playing:
+            if self.playing and self.starting_epoch is None:
                 self._start_stream()
             return
         path = self.cache_dir / f"{signature}.wav"
 
         def ready(file):
-            if not self.closed and signature == self.audio_key:
+            if not self.closed and generation == self.mix_generation and signature == self.audio_key:
                 self.audio_job = None
                 self.player.setSource(QUrl.fromLocalFile(str(file)))
 
@@ -875,7 +978,7 @@ class Monitor(QWidget):
             return path
 
         def failed(exc):
-            if self.closed or signature != self.audio_key:
+            if self.closed or generation != self.mix_generation or signature != self.audio_key:
                 return
             if path.exists():
                 ready(path)
@@ -887,7 +990,9 @@ class Monitor(QWidget):
         self.audio_job = Job(mix, ready, failed)
 
     def _status(self, status):
-        if status == QMediaPlayer.MediaStatus.LoadedMedia and self.playing:
+        if (status == QMediaPlayer.MediaStatus.LoadedMedia and self.playing and not self.closed
+                and not self.scrubbing and self.starting_epoch is None and not self.audio_job
+                and not self.player.source().isEmpty() and self.player.mediaStatus()==status):
             self.origin = time.monotonic()
             self.base = self.doc.position
             self.player.setPosition(round(self.doc.position * 1000))
@@ -914,6 +1019,8 @@ class Monitor(QWidget):
             self._live_gesture = gesture
             self._live_epoch = self.epoch
             self._live_first = self.render_rev
+        if self.starting_epoch is not None:
+            self.starting_epoch = self.epoch
         self.request()
         self.update_time()
         self.mix_delay.start(225)
@@ -935,7 +1042,7 @@ class Monitor(QWidget):
         self.request()
 
     def request(self, t=None):
-        if self.closed or self.canvas.crop is not None:
+        if self.closed or getattr(self, "defer_preview", False) or self.canvas.crop is not None:
             return
         t = self.canvas.controls.interaction_time() if t is None else t
         rect = self.canvas.rect_for_frame()
@@ -973,10 +1080,17 @@ class Monitor(QWidget):
         self.canvas.message = ""
         self.canvas.frame = image
         self.canvas.update()
+        if self.playing and self.starting_epoch == epoch:
+            self._start_clock()
 
     def _render_error(self, message, seq, epoch):
         if self.closed or seq != self.render_rev or epoch != self.epoch:
             return
+        if self.starting_epoch == epoch:
+            self.starting_epoch = None
+            self.playing = self.canvas.playing = False
+            self.playState.emit(False)
+            symbol(self.play_button, "play", self.play_button.property("tint"))
         self.canvas.message = message
         self.canvas.update()
 
@@ -1033,6 +1147,9 @@ class Monitor(QWidget):
     def seek(self, t):
         if self.closed or self.canvas.crop is not None:
             return
+        if self.playing and (self.starting_epoch is not None or self.audio_job is not None
+                             or self.player.mediaStatus()==QMediaPlayer.MediaStatus.LoadingMedia):
+            self.pause()
         if self.canvas.framing:
             self.canvas.framing=self.canvas.camera_selection=None
         self.doc.position = clamp(t, 0.0, self.doc.duration)
@@ -1077,21 +1194,28 @@ class Monitor(QWidget):
         self.playing = self.canvas.playing = True
         self.canvas.skimming = False
         self.epoch += 1
+        self.starting_epoch = self.epoch
+        symbol(self.play_button, "pause", self.play_button.property("tint"))
+        self.playState.emit(True)
+        # The display may still hold the last frame of the previous loop.
+        # Start both clocks only after the matching composite arrives.
+        self.request(self.doc.position)
+
+    def _start_clock(self):
+        self.starting_epoch = None
         self.origin = time.monotonic()
         self.base = self.doc.position
         self.last_sent = None
         self.clock.start(8)
-        symbol(self.play_button, "pause", self.play_button.property("tint"))
         if self.use_stream:
             self._start_stream()
-        elif not self.player.source().isEmpty():
+        elif not self.player.source().isEmpty() and self.player.mediaStatus()!=QMediaPlayer.MediaStatus.LoadingMedia:
             self.player.setPosition(round(self.base * 1000))
             self.player.play()
-        self.playState.emit(True)
         self._tick()
 
     def _tick(self):
-        if self.closed or not self.playing or self.scrubbing:
+        if self.closed or not self.playing or self.scrubbing or self.starting_epoch is not None:
             return
         if self.audio_stream is not None:
             try:
@@ -1109,9 +1233,14 @@ class Monitor(QWidget):
             t = self.base + (time.monotonic() - self.origin) * self.rate
         if t >= self.doc.duration:
             if self.loop:
-                self.seek(0.0)
-                if not self.player.source().isEmpty():
-                    self.player.play()
+                self.clock.stop()
+                self._stop_stream()
+                self.player.pause()
+                self.epoch += 1
+                self.starting_epoch = self.epoch
+                self.doc.position = 0.
+                self.update_time()
+                self.request(0.)
             else:
                 self.pause()
                 self.seek(self.doc.duration)
@@ -1133,6 +1262,7 @@ class Monitor(QWidget):
     def pause(self):
         if not self.playing:
             return
+        self.starting_epoch = None
         self.clock.stop()
         self._stop_stream()
         self.player.pause()
@@ -1212,6 +1342,9 @@ class Monitor(QWidget):
 
     def shutdown(self):
         self.closed = True
+        self.starting_epoch = None
+        self.playing = False
+        self.mix_generation += 1
         self.scrubbing = False
         if self.crop_session:
             self.end_crop(False)

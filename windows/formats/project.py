@@ -356,6 +356,12 @@ def load_mac(file: Path, data: dict) -> tuple[dict, list[str]]:
     """Open a native package without writing into it or executing its assets."""
     path = Path(file)
     try:
+        if data.get("awaitingFirstImport") is True and data.get("media") is None:
+            from studio.projects import empty_document
+            if data.get("version") != VERSION or not isinstance(data.get("timeline"), dict):
+                raise ValueError("工程规格无效。")
+            return empty_document(data["title"], data["canvas"]["aspectRatio"],
+                                  data["exportSettings"]["frameRate"]), []
         return _load(Package(path if path.is_dir() else path.parent), data)
     except (KeyError, IndexError, AttributeError, TypeError, OverflowError) as exc:
         raise ValueError(f"原版工程的字段无效或缺失 {exc}") from exc
@@ -492,11 +498,11 @@ def _insert(clip, key, style, duration, speed, resources):
 
 def _build(doc, resources):
     clips = doc.get("clips", [])
-    if not clips:
+    if not clips and not doc.get("awaiting_first_import"):
         raise ValueError("保存工程前请先添加主画面。")
     resources.check()
     fps = number(doc.get("fps"), 30, 1, 480)
-    date = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    date = doc.get("created_at") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     draft = doc.get("export_settings") or {}
     rate = number(draft.get("fps") or fps, fps)
     settings = dict(frameRate=min(RATES, key=lambda r: abs(r - rate)),
@@ -508,6 +514,12 @@ def _build(doc, resources):
     tl.update(write_keyboard(doc, resources))
     tl.update(write_tracks(doc))
     tl.update(primarySegmentAudioOverrides=[])
+    if not clips:
+        graph.update(version=VERSION, title=doc["title"], createdAt=date,
+                     awaitingFirstImport=True, timeline=tl, exportSettings=settings,
+                     capture=dict(captureFrameRate=int(fps), recordsSystemAudio=False,
+                                  recordsCamera=False, recordsMicrophone=False))
+        return graph
     segments = []
     capture_rate = number(doc.get("capture_fps"), fps)
     sources = RecordingPool(graph, doc, min(RATES, key=lambda r: abs(r - capture_rate)), _manifest)

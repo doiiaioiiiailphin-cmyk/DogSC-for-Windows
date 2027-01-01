@@ -203,7 +203,8 @@ def export_video(project: dict, path: Path, *, width: int, height: int, fps: flo
                  codec: str, quality: str, start: float = 0, end: float | None = None,
                  progress: Callable[[float], None] | None = None,
                  cancel: Callable[[], bool] | None = None,
-                 cache_progress: Callable[[float], None] | None = None) -> None:
+                 cache_progress: Callable[[float], None] | None = None,
+                 on_encoded: Callable[[Path], None] | None = None) -> None:
     """Export atomically, trying hardware encoding before CPU fallback."""
     try:
         start, end = interval(project, start, end)
@@ -230,6 +231,11 @@ def export_video(project: dict, path: Path, *, width: int, height: int, fps: flo
                 used = write_cached(*args, cache_progress)
             if not used:
                 _write(*args)
+            # Let the editor cache only the closed, private output. Never read
+            # back a user-editable published path or link it into the cache.
+            if on_encoded is not None and codec != "aac":
+                check_cancel(cancel)
+                on_encoded(temporary)
         if progress:
             progress(1.0)
     except EngineError:

@@ -61,8 +61,8 @@ class StatusItem(QObject):
         self.shell.phase_changed.connect(self._phase)
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
-        self.menu = prepare_menu(QMenu(), translucent=False)
-        self.recent = prepare_menu(QMenu(self.menu), translucent=False)
+        self.menu = prepare_menu(QMenu())
+        self.recent = prepare_menu(QMenu(self.menu))
         self.recent.setToolTipsVisible(True)
         self.tray = QSystemTrayIcon(self)
         self.tray.setContextMenu(self.menu)
@@ -108,7 +108,7 @@ class StatusItem(QObject):
 
     def eventFilter(self, watched, event):
         if (event.type() != QEvent.Type.KeyPress or event.modifiers() != Qt.KeyboardModifier.ControlModifier
-                or event.key() not in (Qt.Key.Key_Comma, Qt.Key.Key_0, Qt.Key.Key_Q)):
+                or event.key() not in (Qt.Key.Key_Comma, Qt.Key.Key_0, Qt.Key.Key_Q, Qt.Key.Key_N)):
             return False
         # Do not steal input from a shortcut recorder, a modal question or a
         # held key. This is a local Qt event filter, not a global keyboard hook.
@@ -117,7 +117,9 @@ class StatusItem(QObject):
             return False
         if event.isAutoRepeat():
             return True
-        if event.key() == Qt.Key.Key_Comma:
+        if event.key() == Qt.Key.Key_N:
+            self.host.show_library(create=True)
+        elif event.key() == Qt.Key.Key_Comma:
             self.shell.show_settings()
         elif event.key() == Qt.Key.Key_0:
             self.shell.show_first_guide()
@@ -132,6 +134,12 @@ class StatusItem(QObject):
         s = self.shell
         if modal:
             current = modal
+        elif getattr(self.host, "project_window", None):
+            self.host.project_window.front()
+            return
+        elif getattr(self.host, "stage", None):
+            self.host.stage.front()
+            return
         elif s.intro and s.intro.isVisible():
             current = s.intro
         elif s.home and s.home.isVisible() and s.phase == "home":
@@ -250,6 +258,10 @@ class StatusItem(QObject):
         s, menu = self.shell, self.menu
         t = s.t
         name = "DogSC"
+        css=s.theme.style()+"QMenu{border-radius:10px;}"
+        if menu.styleSheet()!=css:
+            menu.setStyleSheet(css)
+            self.recent.setStyleSheet(css)
         self.tray.setToolTip(name)
         menu.setTitle(name)
         menu.setAccessibleName(t("%@菜单", "%@ Menu").replace("%@", name))
@@ -275,6 +287,8 @@ class StatusItem(QObject):
             return item
 
         action(t("显示%@", "Show %@").replace("%@", name), self._foreground)
+        action(t("项目库","Project Library"),s.show_library,
+               enabled=editable and not self.host.switching and self.host.project_available())
         self.recent.setTitle(t("最近项目", "Recent Projects"))
         menu.addMenu(self.recent)
         self._populate()

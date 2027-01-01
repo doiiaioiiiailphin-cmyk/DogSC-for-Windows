@@ -685,6 +685,7 @@ def run_request(editor, prompt, *, attachments=(), history=(), prepare_speech=Fa
             instructions = HELP
             if connected:
                 guide = (editor.resources / "Agent" / "DogSC-Skill.md").read_text("utf-8")
+                guide = re.sub(r"<!-- external-client -->.*?<!-- /external-client -->", "", guide, flags=re.S)
                 instructions = guide.split("# DogSC 编辑技能", 1)[-1].split("## Codex 生成声音", 1)[0].strip()
             detail = (instructions + "\n工程摘要\n" + json.dumps(snapshot(doc), ensure_ascii=False)
                       + ("\n对话记录\n" + previous if previous else "") + "\n要求\n" + prompt + reference)
@@ -728,19 +729,20 @@ def run_request(editor, prompt, *, attachments=(), history=(), prepare_speech=Fa
 class Bridge(QObject):
     """Per-user local named pipe. Disabled by default. No network listener."""
 
-    def __init__(self, editor, data, handler=None):
+    def __init__(self, editor, data, handler=None, *, scope="private"):
         super().__init__(editor)
+        self.scope = scope
         self.editor = editor
         self.handler = handler
         self.token = secrets.token_hex(24)
         self.key = "DogSC-Editor-" + secrets.token_hex(16)
-        self.file = Path(data) / "bridge.json"
+        self.file = Path(data) / ("application.json" if scope=="application" else "bridge.json")
         self.server = QLocalServer(self)
         self.server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
         try:
             if not self.server.listen(self.key):
                 raise OSError(self.server.errorString())
-            write_json(self.file, {"name": self.key, "token": self.token})
+            write_json(self.file, {"name": self.key, "token": self.token, "scope":scope})
         except OSError:
             self.server.close()
             self.deleteLater()
@@ -771,6 +773,8 @@ class Bridge(QObject):
             return
         if b"\n" not in buf:
             return
+        # A pipe carries one request. Nested Qt waits must never replay it.
+        self.clients[s] = None
         try:
             request = json.loads(bytes(buf).split(b"\n", 1)[0])
             if not secrets.compare_digest(self.token, str(request.get("token", ""))):
@@ -785,12 +789,31 @@ class Bridge(QObject):
     def call(self, name, params):
         from .connector import call
 
+        if self.scope=="application":
+            if not self.handler or self.confirming and name!="app_status":
+                raise ValueError("项目操作正在进行中。")
+            if name=="app_status":
+                return self.handler(name,params)
+            self.confirming=True
+            try:
+                return self.handler(name,params)
+            finally:
+                self.confirming=False
         if self.confirming or self.editor.is_closed or self.editor._closing:
             raise ValueError("请先处理当前对话框。")
         self.confirming = True
         try:
             if self.handler is not None:
                 return self.handler(name, params)
+            if self.scope=="editor":
+                from .project_commands import validate
+                host=self.editor.host
+                def guard():
+                    if host.editor is not self.editor or host.quitting or host.switching or host.busy:
+                        raise ValueError("项目正在切换，请重新确认当前项目。")
+                    validate(self.editor,params)
+                guard()
+                return call(self.editor, name, params, guard=guard)
             return call(self.editor, name, params)
         finally:
             self.confirming = False

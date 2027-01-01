@@ -231,7 +231,7 @@ def _restore(project, options, cancel):
         return None, 0.
     ranges, complete = coverage_ranges(project, options, cancel)
     if complete:
-        return _movie(project, _profile(project, options), cancel), 1.
+        return _movie(project, _profile(project, options, allow_short=True), cancel), 1.
     return None, min(1., sum(b-a for a,b in ranges) / project["duration"])
 
 
@@ -330,7 +330,7 @@ def _prepare(task, project, options):
 def _copy(target, project, options, progress, cancel):
     try:
         check_cancel(cancel)
-        profile = _profile(project,options)
+        profile = _profile(project,options,allow_short=True)
         cache = Cache(project)
         movie = _movie(project,profile,cancel)
     except ExportCancelled:
@@ -424,8 +424,9 @@ def _busy(editor):
 
 class BackgroundExport:
     """Qt-thread scheduler. Only copy_ready is called on the foreground export worker."""
-    def __init__(self, editor):
+    def __init__(self, editor, on_state_change=None):
         self.editor = editor
+        self._on_state_change = on_state_change
         self.state = "idle"
         self.progress = 0.
         self.error = ""
@@ -548,6 +549,7 @@ class BackgroundExport:
         if self.editor.is_closed:
             self.close()
             return
+        previous = self.state
         try:
             self._advance()
         except Exception as exc:
@@ -556,6 +558,8 @@ class BackgroundExport:
             self.error = str(exc) or type(exc).__name__
             self._armed = False
             _LOG.debug("Background export unavailable",exc_info=True)
+        if self.state != previous and self._on_state_change is not None:
+            self._on_state_change()
 
     def _advance(self):
         editor = self.editor
@@ -576,10 +580,6 @@ class BackgroundExport:
             self._cancel()
             self.state = "disabled"
             return
-        if project["duration"]<10:
-            self._cancel()
-            self.state = "short"
-            return
         if editor.monitor.playing:
             self._armed = True
         if self.ready and monotonic()>=self._check_after:
@@ -589,7 +589,12 @@ class BackgroundExport:
                 self.disarm()
         if self.ready:
             return
-        if not self._armed:
+        # Short projects never start an idle render. A complete movie from
+        # foreground export is still eligible for lookup and verified copying.
+        short = project["duration"] < 10
+        if short or not self._armed:
+            if short:
+                self.state = "short"
             if self._restore_pending and self._future is None and not _busy(editor):
                 self._restore_pending = False
                 snapshot = editor.render_doc()
@@ -635,6 +640,51 @@ class BackgroundExport:
     @property
     def rendering_frames(self):
         return self._job.frames if self.rendering_range else None
+
+    def check_export(self):
+        """Re-query the current edit, which may have changed during export."""
+        self.disarm()
+        self._restore_pending = self._enabled
+
+    def movie_writer(self, project, options, cancel):
+        """Bind a foreground writer to the input identities before encoding."""
+        config = project.get("_cache") or {}
+        if (self._closed or not self._enabled or not config.get("enabled",True)
+                or Path(config.get("root") or "") != self._root or _beauty(project)):
+            return None
+        try:
+            profile = _profile(project,options,allow_short=True)
+            movie = _movie(project,profile,cancel)
+        except ExportCancelled:
+            raise
+        except (EngineError,OSError,ValueError,TypeError,KeyError,_Unavailable):
+            return None
+
+        def store(source):
+            try:
+                size = source.stat().st_size
+                cache = Cache(project)
+                if self._closed or not self._enabled or not size or size + 64 > cache.limit:
+                    return
+                folder = cache.setup("export")
+                _room(folder,size)
+                staged = folder / (".dogsc-mix-"+uuid4().hex+".mp4")
+                try:
+                    with source.open("rb") as src, staged.open("xb") as dst:
+                        while chunk := src.read(_BUFFER):
+                            check_cancel(cancel)
+                            dst.write(chunk)
+                    if (not self._closed and self._enabled and staged.stat().st_size == size
+                            and movie == _movie(project,profile,cancel)):
+                        cache.commit(staged,movie,cancel=cancel)
+                finally:
+                    staged.unlink(missing_ok=True)
+            except ExportCancelled:
+                raise
+            except Exception:
+                # A full or unavailable cache must never prevent delivery.
+                _LOG.debug("Finished movie cache unavailable",exc_info=True)
+        return store
 
     def copy_ready(self, target, project, options, progress=None, cancel=None):
         """Worker-safe checked fast path. Return False to call the usual encoder."""

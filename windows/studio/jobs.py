@@ -163,6 +163,7 @@ class Preview(QObject):
                             if hasattr(renderer,"media"):
                                 from .timeline_frames import display_sdr
                                 renderer.media.display_transfer=display_sdr
+                                renderer.media.parallel_camera=True
                             revision = seq
                         elif seq != revision or renderer.project is not doc:
                             # Paused authoring and playback have the same project

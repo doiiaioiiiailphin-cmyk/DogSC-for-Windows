@@ -122,6 +122,7 @@ class DogPortrait(QWidget):
 
 class Welcome(Surface):
     dissolve = True
+    readable_at_rest = True
 
     def __init__(self, shell, screen=None, review=False):
         area = (screen or screen_for()).availableGeometry()
@@ -204,6 +205,9 @@ class Welcome(Surface):
             self._fit_type(note, self.px(189))
         lower.addWidget(note)
         lower.addStretch()
+        if not self.review and not self.open_error:
+            lower.addWidget(self._text_action(self.bottom, "library", t("项目库", "Project Library"),
+                                               "line:projects", self.shell.show_library))
         if self.open_error:
             pass
         elif self.review:

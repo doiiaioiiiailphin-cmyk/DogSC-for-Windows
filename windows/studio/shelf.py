@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QListWidgetItem,QInputDialog,QFileDialog,QWidget
 
 from .asset_bin import (PATH, CLASS, DURATION, FOLDER, MISSING, MediaList, AssetStore, TYPES,
                         folder_title, move_assets)
-from .theme import tr, ink, button, tool, line, row, col, menu
+from .theme import tr, ink, button, tool, line, row, col, menu, MenuLiteral
 from . import media, storage, jobs
 from .document import uid
 from .dialogs import Progress, opener, alerts
@@ -358,7 +358,11 @@ class Shelf(QWidget):
         self.view.clearSelection()
         with QSignalBlocker(self.search):
             self.search.clear()
-        if self.type_filter!=kind:
+        # Revealing a recording explicitly opens the project's Recordings filter.
+        # Ordinary file imports only keep an already compatible filter.
+        if kind=="recording" and not shared:
+            self.type_filter=kind
+        elif self.type_filter!=kind:
             self.type_filter=""
         self.go(shared)
         for f in self.folders:
@@ -687,7 +691,7 @@ class Shelf(QWidget):
             ("打开包装模板文件夹",self.open_templates),
             ("打开共享素材文件夹",self.open_library),None,
             ("移除未使用的素材",self._clear_bin),("全部移除…",lambda:self._clear_bin(True))
-        ],edge="top")
+        ],edge="bottom")
 
     def open_templates(self):
         from PySide6.QtCore import QStandardPaths
@@ -703,7 +707,7 @@ class Shelf(QWidget):
     def _organize_actions(self,paths):
         items=[(tr("用所选 %lld 项新建文件夹").replace("%lld",str(len(paths))),lambda:self.create_folder(paths))]
         if self.folders:
-            choices=[(f["name"].replace("&","&&"),None if set(paths).issubset(f["assets"])
+            choices=[(MenuLiteral(f["name"]),None if set(paths).issubset(f["assets"])
                       else lambda k=f["id"]:self.organize(paths,k)) for f in self.folders]
             items.append(("移到文件夹",choices))
             if any(set(paths).intersection(f["assets"]) for f in self.folders):

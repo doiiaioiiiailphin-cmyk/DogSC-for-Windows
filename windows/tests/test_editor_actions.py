@@ -211,6 +211,18 @@ class Actions(unittest.TestCase):
             self.assertIn("F8",w.inspector.inputs["clip_split"].toolTip())
             self.assertIn("F9",w.monitor.focus_btn.toolTip())
             self.assertIn("G",w.buttons["delete"].toolTip())
+            for cmd,k,control in (("play",key.Key_F7,w.monitor.play_button),
+                                  ("prev",key.Key_F6,w.monitor.prev_button),
+                                  ("next",key.Key_F5,w.monitor.next_button)):
+                ref.controls[cmd].click()
+                QTest.keyClick(ref.controls[cmd],k)
+                self.assertIn(k.name.removeprefix("Key_"),control.toolTip())
+            # Full export is a fixed reference row in the original cheatsheet.
+            # Earlier Windows installs can still have an override on disk.
+            self.assertIn("Ctrl+E",w.header.export.toolTip())
+            with patch.object(w,"_shortcuts",{"F10":"export"}):
+                w.refresh_shortcut_hints()
+                self.assertIn("F10",w.header.export.toolTip())
         finally:
             box.reference.restore.click()
             box.close_button.click()
@@ -219,6 +231,56 @@ class Actions(unittest.TestCase):
         self.doc.choose(self.doc.data["clips"][0])
         QTest.keyClick(w,key.Key_Delete)
         self.assertEqual(len(self.doc.data["clips"]),1)
+
+    def test_library_file_menu_and_primary_copy_help(self):
+        w=self.w
+        popup=w.file_menu(w.header,w.header.mapToGlobal(QPoint(3,3)))
+        try:
+            titles=[a.text() for a in popup.actions()]
+            self.assertEqual(titles[:3],["新建项目…\tCtrl+N","项目库","打开项目…\tCtrl+O"])
+            self.assertIn("导出成片…\tCtrl+E",titles)
+            self.assertIn("打开项目文件夹",titles)
+            self.assertIn("打开导出文件夹",titles)
+        finally:
+            popup.close()
+        clip=self.doc.data["clips"][0]
+        popup=w.context_menu(w.timeline.mapToGlobal(QPoint(12,25)),clip,.5)
+        try:
+            self.assertTrue(popup.toolTipsVisible())
+            copy=next(a for a in popup.actions() if a.text()=="复制到画面叠加")
+            self.assertEqual(copy.toolTip(),"保留主轨片段，在相同时间创建静音副本")
+        finally:
+            popup.close()
+
+    def test_wallpaper_hover_and_disclosure(self):
+        from PySide6.QtWidgets import QAbstractButton
+        from studio.inspector_cards import WallpaperStrip
+        i=self.w.inspector
+        with tempfile.TemporaryDirectory() as folder:
+            p=Path(folder)/"Web"/"Wallpaper"/"Fixture"
+            p.mkdir(parents=True)
+            image=(self.host.resources/"AppIconMaster.png").read_bytes()
+            for idx in range(10):
+                (p/f"theme{idx}.png").write_bytes(image)
+            with patch.dict(os.environ,{"WINDIR":folder}),patch("studio.inspector_cards.desktop_wallpaper",return_value=p/"theme9.png"):
+                i.show_page("canvas")
+                i.background_tab="wallpaper"
+                i.refresh()
+                app.processEvents()
+                strip=next(s for s in i.findChildren(WallpaperStrip) if s.isVisible())
+                self.assertEqual(len(strip.buttons),8)
+                self.assertEqual(strip.buttons[0].toolTip(),"当前桌面")
+                strip.hover(strip.buttons[2])
+                self.assertTrue(until(lambda:strip.buttons[2].width()>strip.buttons[3].width()*3))
+                def toggle():
+                    return next(b for b in i.findChildren(QAbstractButton) if b.isVisible() and "全部壁纸" in b.toolTip())
+                self.assertEqual(toggle().toolTip(),"收起全部壁纸")
+                toggle().click()
+                app.processEvents()
+                self.assertEqual(toggle().toolTip(),"查看全部壁纸")
+                toggle().click()
+                self.assertTrue(i.full_wallpapers)
+                i.show_page("home")
 
     def test_03c_paste_respects_focus(self):
         from PySide6.QtGui import QImage
@@ -313,10 +375,17 @@ class Actions(unittest.TestCase):
         make_video(other,seconds=2)
         package=self.base/"演示.dogscproject"
         storage.save(storage.load(other)[0],package,create=True)
+        self.w.library.shelf.choose_type("image")
+        self.w.library.shelf.go(True)
         with patch.object(RecordingImport,"exec",return_value=1):
             self.w.import_recordings([package])
         view=self.w.library.media
-        self.assertEqual(view.count(),2)
+        shelf=self.w.library.shelf
+        self.assertFalse(shelf.shared)
+        self.assertEqual(shelf.type_filter,"recording")
+        self.assertEqual(shelf.settings.value("media/filter"),"recording")
+        self.assertEqual(view.count(),3)
+        self.assertEqual(view.item(2).text(),"导入录屏项目")
         item=view.currentItem()
         self.assertEqual(self.doc.duration,5.)
         target=Path(item.data(PATH))
@@ -327,7 +396,39 @@ class Actions(unittest.TestCase):
         self.w.invoke("undo")
         self.w.invoke("undo")
         self.assertEqual(self.doc.duration,5.)
-        self.assertEqual(view.count(),1)
+        self.assertEqual(view.count(),2)
+        self.assertEqual(view.item(1).text(),"导入录屏项目")
+
+    def test_recent_import_keeps_foreign_package_read_only(self):
+        from studio.recent_projects import RecentProjects,Tile
+        other=self.base/"foreign-fixture.mp4"
+        make_video(other,seconds=2)
+        package=self.base/"from-recent.dogscproject"
+        storage.save(storage.load(other)[0],package,create=True)
+        self.host.remember(package/"project.json")
+        original=self.source.read_bytes()
+        clips=deepcopy(self.doc.data["clips"])
+        with patch.object(self.w,"origin",None):
+            dialog=RecentProjects(self.w)
+            dialog.show()
+            try:
+                def target():
+                    return next((t for t in dialog.findChildren(Tile)
+                                 if t.item.source==package/"project.json" and t.preview),None)
+                self.assertTrue(until(lambda:target() is not None))
+                tile=target()
+                self.assertTrue(tile.add.isVisible() and tile.add.isEnabled())
+                tile.add.click()
+                self.assertTrue(until(lambda:not dialog.busy))
+                self.assertEqual(tile.state.text(),"已导入")
+                path=Path(self.doc.data["assets"][-1])
+                self.assertTrue(path.is_file() and path.is_relative_to(self.host.data/"imports"))
+                self.assertEqual(self.doc.data["clips"],clips)
+                self.assertEqual(self.source.read_bytes(),original)
+            finally:
+                dialog.reject()
+                dialog.deleteLater()
+                self.host.index.forget(package/"project.json")
 
     def test_06_audio_groups(self):
         for k in ["voiceover","music","effect"]:

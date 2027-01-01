@@ -823,7 +823,10 @@ class ExportDialog(Sheet):
                 self._copied = True
                 self.reuse = 1.
                 return path
-            if "cache_progress" in signature(export_video).parameters:
+            parameters = signature(export_video).parameters
+            if self.background and "on_encoded" in parameters:
+                values["on_encoded"] = self.background.movie_writer(self.project, values, cancel)
+            if "cache_progress" in parameters:
                 values["cache_progress"] = lambda f: setattr(self, "reuse", f)
             export_video(self.project, path, progress=progress, cancel=cancel, **values)
             return path
@@ -893,6 +896,8 @@ class ExportDialog(Sheet):
     def _ready(self, path):
         self._watchdog.stop()
         self.task = None
+        if self.background and not self.selection and self._active["codec"] != "aac":
+            self.background.check_export()
         self.out = path
         self.fraction = 1.
         self.elapsed.setText(tr("用时 %@").replace("%@", spoken_duration(monotonic()-self._started)))
@@ -920,7 +925,7 @@ class ExportDialog(Sheet):
         # Diagnostic copies contain only enumerated settings, exception type and
         # error numbers. The displayed message can include a sensitive path.
         o = self._active
-        data = (f'DogSC Windows 0.4.3\n{o["codec"]} · {o["quality"]} · {o["width"]}x{o["height"]} · '
+        data = (f'DogSC Windows 0.4.4\n{o["codec"]} · {o["quality"]} · {o["width"]}x{o["height"]} · '
                 f'{o["fps"]:g} fps\n{type(exc).__name__}')
         code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
         if isinstance(code, int):

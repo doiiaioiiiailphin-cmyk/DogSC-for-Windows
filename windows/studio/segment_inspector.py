@@ -4,9 +4,10 @@ from __future__ import annotations
 from contextlib import contextmanager
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QRectF, QTimer
+from PySide6.QtCore import Qt, QEvent, QRectF, QTimer
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QLabel, QWidget, QSizePolicy, QGraphicsDropShadowEffect, QGraphicsOpacityEffect
+from PySide6.QtWidgets import (QApplication, QLabel, QToolTip, QWidget, QSizePolicy,
+                               QGraphicsDropShadowEffect, QGraphicsOpacityEffect)
 
 from engine.drawing import shaped
 from engine.style import DEFAULT_STYLE
@@ -14,7 +15,9 @@ from . import measurements
 from .crop_scope import _same_recording, _record
 from .document import finish, frame_time
 from .segmented import Segments
-from .theme import ink, icon, label, button, tool, tr, col, row
+from .editor_tools import ToolRow
+from .measured_text import LineLabel, draw_line
+from .theme import ink, icon, glyph, label, button, tool, tr, col, row, font
 from .timeline_menu import junction
 
 
@@ -86,6 +89,92 @@ def scene_command(doc, clip, mode):
             elif inserted(item) and not has_frame(item):
                 item["style"].update(FLAT)
     return True
+
+
+class SceneScopeButton(ToolRow):
+    """EditorInspectorScopeControls' label and chevron share one foreground."""
+    def __init__(self, parent, ui):
+        from .button_surfaces import install
+        super().__init__(parent, tr("片段外观"), lambda: appearance_menu(ui, self))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setProperty("glyphName", "chevronDown")
+        install(self, "toolbarWide", radius=measurements.token("EditorInterfaceRadius", "control"))
+
+    def sync(self, clip):
+        self.overridden = bool(visual_style(clip))
+        status = tr("已自定义此素材的外观" if inserted(clip) else
+                    "已覆盖此段的画面外观" if self.overridden else "继承全片画面外观")
+        self.setAccessibleDescription(status)
+        self.setToolTip(status + " · " + tr("调整仅作用于这一段"))
+        self.parentWidget().setToolTip(self.toolTip())
+        self.setText(tr("独立外观" if self.overridden else "继承全片"))
+        measurements.fit(self, "editor.scene.scope", self.fontMetrics().horizontalAdvance(self.text()) + 27, 26)
+        self.update()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Down and not event.modifiers():
+            self.click()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+    def paintEvent(self, event):
+        tone = ink.focus if self.overridden else ink.body
+        with QPainter(self) as p:
+            if not self.isEnabled():
+                p.setOpacity(.48)
+            p.setPen(QColor(tone))
+            # 6 pt inset on both sides, 5 pt gap, 10 pt AppLineIcon.
+            draw_line(p, QRectF(6, 0, self.width()-27, self.height()), self.text(),
+                      11.5, 500, Qt.AlignHCenter, minimum_scale=.85)
+            glyph(p, "chevronDown", QRectF(self.width()-16, (self.height()-10)/2, 10, 10), tone)
+
+
+class _ScopeHeader(QWidget):
+    def eventFilter(self, target, event):
+        if event.type() != QEvent.ToolTip:
+            return False
+        # AppKit clamps this tag to the screen edge. Qt flips it to the
+        # other side of the pointer, over the segment number and timestamp.
+        pos = event.globalPos()
+        QToolTip.showText(pos, self.toolTip(), self, self.rect(), self.toolTipDuration())
+        screen = QApplication.screenAt(pos)
+        if screen:
+            area = screen.availableGeometry()
+            for tag in QApplication.topLevelWidgets():
+                if (isinstance(tag, QLabel) and tag.windowType() == Qt.ToolTip
+                        and tag.isVisible() and tag.text() == self.toolTip()):
+                    if pos.x() + tag.width() > area.right():
+                        tag.move(max(area.left(), area.right() - tag.width()), tag.y())
+                    break
+        return True
+
+
+def scope_header(ui, clip, *, inset=0, badge_text=None):
+    """One scope context for the overview, the clip canvas and detail pages."""
+    header = _ScopeHeader()
+    header.installEventFilter(header)
+    top = row(header, (inset, 0, inset, 0), 5)
+    if badge_text:
+        badge = LineLabel(badge_text, 11.5, 600, ink.focus, Qt.AlignHCenter)
+        badge.setFixedSize(badge.sizeHint().width() + 14, 24)
+        badge.setStyleSheet(f"background:{ink.selection};border-radius:7px;")
+        badge.setAttribute(Qt.WA_StyledBackground)
+        top.addWidget(badge)
+        top.addSpacing(3)
+    times = LineLabel(_span(clip), 11.5, 500, ink.secondary)
+    times.setMinimumWidth(0)
+    top.addWidget(times, 1)
+    if inserted(clip) and not visual_style(clip):
+        note = LineLabel("素材默认外观", 11.5, 500, ink.secondary)
+        header.setToolTip(tr("使用插入素材的默认外观") + " · " + tr("调整仅作用于这一段"))
+        top.addWidget(note)
+    else:
+        ui.scope_button = SceneScopeButton(header, ui)
+        ui.scope_button.installEventFilter(header)
+        ui.scope_button.sync(clip)
+        top.addWidget(ui.scope_button)
+    return header
 
 
 def appearance_menu(ui, anchor):
@@ -291,13 +380,13 @@ def _source(ui, clip):
     def reveal():
         editor = ui.window()
         if getattr(editor, "library", None):
-            editor.switch("media")
-            editor.library.reveal(path)
+            editor.library.reveal_recording(path)
 
     card = button("", reveal)
     card.setAccessibleName(name + "、" + desc)
     card.setStyleSheet(f"QPushButton{{background:{ink.control};padding:0;border-radius:9px;}}"
-                       f"QPushButton:hover{{background:{ink.hover}}}")
+                       f"QPushButton:hover{{background:{ink.cardHover}}}"
+                       f"QPushButton:pressed{{background:{ink.cardPressed}}}")
     card.setFixedHeight(50)
     layout = row(card, (10, 8, 10, 8), 10)
     layout.addWidget(_Poster(getattr(ui.window(), "samples", None), path))
@@ -316,6 +405,7 @@ def _source(ui, clip):
     title.addWidget(caption, 1)
     text.addLayout(title)
     meta = label(desc)
+    meta.setFont(font(12, mono=True))
     meta.setStyleSheet(f"font-size:12px;color:{ink.mark};")
     text.addWidget(meta)
     layout.addLayout(text, 1)
@@ -519,7 +609,7 @@ def _crop(ui, clip):
     title = "裁切画面…"
     b = button(title, start, "crop")
     b.setFixedSize(*measurements.measured(title,100 if ink.language=="zh" else _width(tr(title),12)+40,28,role="AXButton"))
-    b.setStyleSheet(_quiet())
+    b.setStyleSheet(_quiet(inside_tile=True))
     form.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
     ui.inputs["clip_crop"] = b
     count = sum(_same_recording(clip, other) for other in ui.doc.data["clips"] if not inserted(other))
@@ -619,14 +709,7 @@ def _editing(ui, clip, index):
 
 
 def _canvas_header(ui, clip):
-    top = row(margin=(8, 0, 8, 0), gap=8)
-    times = label(_span(clip), "muted")
-    times.setStyleSheet("font-size:11px;")
-    times.setFixedHeight(14)
-    top.addWidget(times, 1)
-    scope = ui._scope_control()
-    top.addWidget(scope)
-    ui.form.addLayout(top)
+    ui.form.addWidget(scope_header(ui, clip, inset=8))
     if clip.get("crop_override"):
         from .crop_controls import segment_actions
         segment_actions(ui, clip)

@@ -444,6 +444,78 @@ class TimelineTests(unittest.TestCase):
         self.assertNotIn("layers",t.folded)
         self.assertEqual([e["type"] for e in self.doc.selected()],["subtitle"])
 
+    def test_hover_grips_and_lane_washes_are_local_to_the_pointer(self):
+        t=self.t
+        def move(x,y):
+            QTest.mouseMove(t,QPoint(x,y))
+            for animation in (*t._lane_hot.values(), *t._clip_hot.values()):
+                animation.setCurrentTime(animation.duration())
+            return t.grab().toImage()
+        idle=move(110,67)
+        lock=move(71,67)
+        eye=move(91,67)
+        self.assertNotEqual(idle.pixel(63,67),lock.pixel(63,67))
+        self.assertEqual(idle.pixel(63,67),eye.pixel(63,67))
+        self.assertNotEqual(lock.pixel(83,67),eye.pixel(83,67))
+        self.assertEqual(t._lane_button[0],"eye")
+        for y in (67,126):
+            frame,item=t.hit(QPointF(240,y))
+            self.assertIsNotNone(item)
+            image=move(240,y)
+            self.assertIsNone(t._lane_button)
+            self.assertEqual(t.hover_item,item["id"])
+            for x in (frame.left()+2,frame.right()-2):
+                pixel=image.pixelColor(round(x),round(frame.center().y()-8))
+                self.assertGreater(pixel.blue()-pixel.red(),45)
+        self.assertFalse(self.doc.selection)
+        move(110,67)
+        self.assertIsNone(t.hover_item)
+
+    def test_short_keyboard_hover_can_reach_the_outside_grips(self):
+        t=self.t
+        item=dict(id="hint",type="key",activity="typing",start=.8,duration=.12)
+        self.doc.data["effects"].append(item)
+        self.doc.data["keys_managed"]=True
+        t.set_keys_expanded(True)
+        self.refresh()
+        box=next(r for r,e in t.slots if e["id"]==item["id"])
+        self.assertLess(box.width(),36)
+        for x in (box.left()-4,box.right()+4):
+            point=QPoint(round(x),round(box.center().y()))
+            QTest.mouseMove(t,box.center().toPoint())
+            QTest.mouseMove(t,point)
+            self.assertFalse(self.doc.selection)
+            self.assertEqual(t.hover_item,item["id"])
+            self.assertEqual(t.cursor().shape(),Qt.CursorShape.SizeHorCursor)
+        QTest.mousePress(t,CLICK,pos=point)
+        self.assertEqual(t.drag[1],item["id"])
+        self.assertEqual(t.drag[3],"right")
+        QTest.mouseRelease(t,CLICK,pos=point)
+
+    def test_group_arrow_and_lock_hover_belong_to_one_lane_label(self):
+        t=self.t
+        for lane in (0,1):
+            self.doc.add_effect("audio",0.,1.,path="test.wav",audio_kind="music",lane=lane)
+        t.resize(1200,440)
+        self.refresh()
+        first,second=[round(r.label_y) for r in t._projected if r.key=="music"]
+        def capture(x,y):
+            QTest.mouseMove(t,QPoint(x,y))
+            return t.grab().toImage()
+        idle=capture(t.gutter+10,first)
+        top=capture(35,first)
+        bottom=capture(35,second)
+        def arrow(image):
+            return image.copy(2,first-5,10,10)
+        def lock(image,y):
+            return image.copy(t.gutter-42,y-7,14,14)
+        self.assertNotEqual(arrow(top),arrow(idle))
+        self.assertEqual(arrow(bottom),arrow(idle))
+        self.assertNotEqual(lock(top,first),lock(idle,first))
+        self.assertEqual(lock(top,second),lock(idle,second))
+        self.assertEqual(lock(bottom,first),lock(idle,first))
+        self.assertNotEqual(lock(bottom,second),lock(idle,second))
+
     def test_lane_controls_match_mac_hit_areas_and_original_help(self):
         # 52700086539 editor-overview/base.controls.json, origin (0,774).
         t=self.t

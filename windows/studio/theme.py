@@ -10,7 +10,7 @@ import re
 from functools import lru_cache
 
 from ui_fonts import CJK_FAMILY, register_fonts, ui_families, ui_font
-from ui_popups import configure_tooltips
+from ui_popups import configure_tooltips, menu_highlight
 
 from PySide6.QtCore import Qt, QRectF, QSize
 from PySide6.QtGui import (
@@ -46,7 +46,8 @@ ROOT = Path(__file__).resolve().parent
 _BUNDLE = json.loads((ROOT / "glyphs.json").read_bytes())
 if _BUNDLE.get("version") != 2:
     raise ValueError("Unsupported DogSC glyph resource")
-VECTORS = _BUNDLE["vectors"]
+_LIBRARY = json.loads((ROOT / "project_assets.json").read_bytes())
+VECTORS = _BUNDLE["vectors"] | _LIBRARY["vectors"]
 SYMBOLS = _BUNDLE["symbols"]
 GLYPHS = {}
 for _name, _record in VECTORS.items():
@@ -75,6 +76,9 @@ STYLE_PAIRS = dict(
     accent=("EAF0FA", "1E3044"),
     selection=("E5ECF6", "20262C"),
     control=("F1F1F2", "1F1F1F"),
+    # EditorToolbarPressButtonStyle overlays primaryText on cardFill.
+    cardHover=("E3E3E5", "2E2E2E"),
+    cardPressed=("D7D7D9", "393939"),
     track=("F7F7F8", "111113"),
     dim=("BDC0C5", "494C52"),
     down=("DADCE0", "35373B"),
@@ -87,6 +91,15 @@ ink.language = "zh"
 ink.family = CJK_FAMILY
 translations = {}
 FALLBACK = {
+    "显示或隐藏录制条": "Show or Hide Recording Bar",
+    "关闭剪辑台": "Close Editor",
+    "退出 DogSC": "Quit DogSC",
+    "总音量": "Master Volume",
+    "统一响度": "Match Loudness",
+    "系统声音偏移": "System Audio Offset",
+    "麦克风偏移": "Microphone Offset",
+    "摄像头偏移": "Camera Offset",
+    "光标偏移": "Cursor Offset",
     "剪辑台": "Editor",
     "配乐": "Music",
     "请原作者喝杯咖啡": "Buy the Original Author a Coffee",
@@ -101,6 +114,7 @@ FALLBACK = {
     "添加素材": "Add media",
     "进入剪辑台": "Open editor",
     "打开最近项目": "Open recent",
+    "视频和图片": "Video and images",
     "时间线": "Timeline",
     "添加片段": "Add clip",
     "导出偏好": "Export settings",
@@ -122,6 +136,8 @@ FALLBACK = {
     "场景预设": "Scene presets",
     "音量": "Volume",
     "打开项目…": "Open project…",
+    "更新下载或校验失败": "Update download or verification failed",
+    "无法启动安装程序": "Couldn’t start the installer",
     "未命名": "Untitled",
     "保存项目": "Save project",
     "另存为…": "Save as…",
@@ -155,6 +171,16 @@ FALLBACK = {
     "更换窗口图标…": "Change window icon…",
     "更换窗口图标": "Change window icon",
     "移除窗口图标": "Remove window icon",
+    "在文件资源管理器中显示当前项目": "Show current project in File Explorer",
+    "放弃修改": "Discard Changes",
+    "恢复项目": "Recover Project",
+    "上次编辑未正常结束，恢复暂存的修改？": "Restore changes from the interrupted editing session?",
+    "保存对当前项目的修改？": "Save your changes to the current project?",
+    "替换字幕": "Replace Captions",
+    "替换现有字幕？可用撤销恢复。": "Replace existing captions? You can undo this change.",
+    "替换": "Replace",
+    "恢复": "Restore",
+    "好": "OK",
     "无法读取窗口图标。": "Could not read the window icon.",
     "拖动片段重新排序，拖两端修剪。点时间尺定位播放头，按 {play} 播放或暂停。":
         "Drag clips to reorder or drag their edges to trim. Click the ruler to seek. Press {play} to play or pause.",
@@ -182,7 +208,7 @@ def configure(resources, language="zh", theme="system"):
     ink.language = language
     register_fonts(resources)
     ink.families = ui_families()
-    configure_tooltips(ink.dark)
+    configure_tooltips(ink.dark,ink.language)
     ink.family = next(
         (
             f
@@ -219,6 +245,14 @@ def font(size=12, bold=False, mono=False):
     f.setPixelSize(size)
     f.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
     return f
+
+
+def search_field_style(size=13, *, raised=False):
+    # AppKit's placeholder uses tertiary ink on dark surfaces and a
+    # translucent neutral over the local fill in light mode.
+    tone=ink.mark if ink.dark else "#bfbfbf" if raised else "#b4b4b4"
+    return ("QLineEdit,QLineEdit:focus{background:transparent;border:0;padding:0;min-height:0;"
+            f"font-size:{size}px;color:{ink.title};placeholder-text-color:{tone};}}")
 
 
 def style_sheet():
@@ -268,7 +302,7 @@ def style_sheet():
     QMenu,QComboBox QAbstractItemView {{border:1px solid {c.divider};background:{c.raised};
         color:{c.title};border-radius:8px;padding:4px;}}
     QMenu::item {{padding:5px 25px 5px 11px;border-radius:5px;}}
-    QMenu::item:selected {{background:{c.accent};color:{c.action};}}
+    QMenu::item:selected {{background:{menu_highlight(c.dark)};color:white;}}
     QMenu::item:disabled {{color:{c.dim};}}
     QMenu::separator {{height:1px;background:{c.divider};margin:4px;}}
     QSplitter::handle {{background:{c.divider};}}
@@ -479,7 +513,7 @@ def glyph(p, name, rect, color=None):
 
 
 @lru_cache(maxsize=768)
-def icon(name, size=16, color=""):
+def icon(name, size=16, color="", *, menu_item=False):
     result = QIcon()
     for mode, tone in (
         (QIcon.Mode.Normal, color or ink.body),
@@ -487,6 +521,8 @@ def icon(name, size=16, color=""):
         (QIcon.Mode.Active, color or ink.title),
         (QIcon.Mode.Selected, ink.title if name in ("timeline.pointer","timeline.cut","timeline.hand","timeline.picture","timeline.wave") else ink.action),
     ):
+        if menu_item and mode in (QIcon.Mode.Active, QIcon.Mode.Selected):
+            tone = "#ffffff"
         for factor in (1, 2):
             side = round(size * factor)
             pm = QPixmap(side, side)
@@ -603,15 +639,34 @@ def clear(layout):
             clear(item.layout())
 
 
+def context_menu_style(trailing=16, *, custom_arrow=False):
+    # AppKit context menus use the same rows in the media bin and timeline.
+    bg,fg,dim,line=(("#141416","#dbdbdc",ink.dim,ink.divider) if ink.dark else
+                    ("#f2f2f3","#252525","#b3b3b4","#d9d9da"))
+    arrow="QMenu::right-arrow{width:0;height:0;image:none;}" if custom_arrow else ""
+    return (
+        f"QMenu{{font-size:13px;font-weight:500;padding:5px 0;border:none;border-radius:14px;background:{bg};color:{fg}}}"
+        f"QMenu::item{{height:24px;padding:0 {trailing}px 0 16px}}{arrow}"
+        f"QMenu::item:selected{{background:{menu_highlight(ink.dark)};color:white;margin:0 5px;border-radius:7px;"
+        f"padding:0 {max(0,trailing-5)}px 0 11px}}"
+        f"QMenu::item:disabled{{color:{dim}}}"
+        f"QMenu::separator{{height:1px;margin:5px 16px;background:{line}}}")
+
+
 def menu(parent, items, point=None):
     from ui_popups import DismissOnTrigger
     m = QMenu(parent)
     m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    m.setStyleSheet(context_menu_style())
     _menu_items(m,items)
     if point is None:
         DismissOnTrigger(m,parent)
     m.popup(point or parent.mapToGlobal(parent.rect().bottomLeft()))
     return m
+
+
+class MenuLiteral(str):
+    """User content should neither be localized nor parsed as a Qt mnemonic."""
 
 
 def _menu_items(m,items):
@@ -622,13 +677,16 @@ def _menu_items(m,items):
             m.addSeparator()
             continue
         text, callback, *extra = item
+        caption=(text if isinstance(text,MenuLiteral) else tr(text)).replace("&","&&")
         if isinstance(callback,list):
-            child=m.addMenu(tr(text))
+            child=m.addMenu(caption)
             _menu_items(child,callback)
             continue
-        a = m.addAction(tr(text))
+        a = m.addAction(caption)
         if extra and extra[0]:
-            a.setIcon(icon(extra[0], 15))
+            a.setIcon(icon(extra[0], 15, menu_item=True))
+            if isinstance(text, MenuLiteral):
+                m.setProperty("menuHasUserItems",True)
         if len(extra) > 1:
             a.setCheckable(True)
             a.setChecked(bool(extra[1]))

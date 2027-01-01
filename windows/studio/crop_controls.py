@@ -27,7 +27,15 @@ def _width(title, size, bold=False):
         "\u4e00" <= ch <= "\u9fff" for ch in title) else size * len(title)
 
 
-def _quiet(enabled=True):
+def _quiet(enabled=True, *, inside_tile=False):
+    if inside_tile:
+        # In a section tile the idle control uses the panel surface. Match the
+        # half-point outline with a half-opacity 1px border at Windows scale.
+        rgb = "244,246,249" if ink.dark else "24,28,36"
+        return (f"QPushButton{{font-size:12px;font-weight:500;padding:0;border-radius:8px;"
+                f"color:{ink.title};background:{ink.sheet};border:1px solid rgba({rgb},6);}}"
+                f"QPushButton:enabled:hover{{background:rgba({rgb},18);border-color:rgba({rgb},12);}}"
+                f"QPushButton:enabled:pressed{{background:rgba({rgb},31);}}")
     rgb = "255,255,255" if ink.dark else "0,0,0"
     return ("QPushButton{font-size:12px;font-weight:500;padding:0;border-radius:8px;"
             f"background:rgba({rgb},{15 if enabled else 6})}}"
@@ -394,7 +402,8 @@ class CropBar:
         if stacked:
             pixels_x = min(actions - 12 - pixels, max(start + ow + 76, pixels_x))
         place(self.pixels, pixels_x, tools_y, pixels, 15)
-        left = 161 if stacked else start + ow + 64
+        left = 70 if self.session.monitor.duration_label.isHidden() else 161
+        if not stacked:left = start + ow + 64
         right = scope_x if stacked else pixels_x
         x = min(right - 12 - preview, max(left + 12, (width - preview) / 2))
         place(self.preview, x, y, preview)

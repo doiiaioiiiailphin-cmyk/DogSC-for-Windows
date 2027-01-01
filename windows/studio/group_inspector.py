@@ -10,7 +10,7 @@ from .button_surfaces import install
 from .group_properties import Batch, Field
 from .mixed_readout import MixedReadout
 from .measured_text import LineLabel
-from .theme import button, ink, menu, row, tr
+from .theme import button, ink, menu, row, symbol, tr
 
 _NAMES = {
     "screen_effects": "画面效果",
@@ -222,9 +222,12 @@ class Group:
         control.setProperty("mixed", mixed)
         control.setFixedHeight(28)
         control.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        # SwiftUI's borderless menu keeps the accent on both parts at rest.
         control.setStyleSheet(
-            f"font-size:12px;font-weight:600;padding:0 4px;border:0;background:transparent;color:{ink.title};"
+            "font-size:12px;font-weight:500;padding:0 4px;border:0;"
+            f"background:transparent;color:{ink.action};"
         )
+        symbol(control, "chevronDown", ink.action)
         strip.addWidget(control)
         self.ui.form.addLayout(strip)
         self.ui.inputs[field.name] = control

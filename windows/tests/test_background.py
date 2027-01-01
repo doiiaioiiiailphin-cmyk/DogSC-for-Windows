@@ -99,6 +99,33 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(self.controller.progress,1.)
         return self.controller._ready_path
 
+    def test_short_export_can_be_reused_without_scheduling_an_idle_render(self):
+        p,ctl = self.project,self.controller
+        p["duration"] = p["clips"][0]["duration"] = 2.
+        opts = bg._options(self.settings,p)
+        ctl.refresh()
+        ctl.advance()
+        self.assertEqual(ctl.state,"short")
+        self.assertIsNone(ctl._future)
+        self.assertIsNone(ctl.movie_writer(p,opts|dict(start=.5),None))
+        self.assertIsNone(ctl.movie_writer(p,opts|dict(codec="aac"),None))
+        output = self.root/"short.mp4"
+        writer = ctl.movie_writer(p,opts,None)
+        self.assertIsNotNone(writer)
+        export_video(p,output,on_encoded=writer,**opts)
+        with patch.object(bg,"_prepare",side_effect=AssertionError("short idle render")):
+            ctl.check_export()
+            self.wait_for("ready")
+            same = self.root/"again.mp4"
+            self.assertTrue(ctl.copy_ready(same,p,opts))
+            self.assertEqual(same.read_bytes(),output.read_bytes())
+            self.assertFalse(same.samefile(ctl._ready_path))
+            p["clips"][0]["duration"] = p["duration"] = 1.
+            self.editor.doc.revision+=1
+            ctl.advance()
+            self.assertEqual(ctl.state,"short")
+            self.assertFalse(ctl.copy_ready(self.root/"other.mp4",p,opts))
+
     def test_native_default_parameters(self):
         self.settings.remove("export/fps")
         self.settings.remove("export/codec")

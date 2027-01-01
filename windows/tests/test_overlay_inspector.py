@@ -22,6 +22,22 @@ from studio.theme import tr
 
 
 class SwiftLayers(unittest.TestCase):
+    def test_opening_poster_and_title_share_press_feedback(self):
+        from studio.opening_inspector import Choice
+        for width in (92, 97):
+            with self.subTest(width=width):
+                button = Choice(0, True, lambda _: None)
+                button.setFixedWidth(width)
+                before = button.grab().toImage()
+                QTest.mousePress(button, Qt.MouseButton.LeftButton)
+                pressed = button.grab().toImage()
+                self.assertNotEqual(pressed.copy(6, 6, 60, 38), before.copy(6, 6, 60, 38))
+                self.assertNotEqual(pressed.copy(6, 53, width - 12, 16),
+                                    before.copy(6, 53, width - 12, 16))
+                # Releasing outside cancels the press and keeps the selected style.
+                QTest.mouseRelease(button, Qt.MouseButton.LeftButton, pos=QPoint(-3, -3))
+                self.assertEqual(button.grab().toImage(), before)
+
     def test_snapshot_invalidation_and_immutable_concurrent_queries(self):
         item = dict(type="image", start=0., duration=1., x=.5, y=.6, w=.38, animation="slideLeft",
                     enter_duration=.4, exit_duration=.4, animation_curve="smooth", backdrop_blur=20.)
