@@ -48,7 +48,9 @@ def library():
             fn = getattr(dll, "dogsc_" + name)
             fn.argtypes = params
             fn.restype = ret
-        if dll.dogsc_core_version() != 40301:
+        # Reject a 0.4.4 DLL before passing the new 116-value frame packet.
+        if dll.dogsc_core_version() != 40301 or not all(hasattr(dll, symbol) for symbol in (
+                "dogsc_media_rotation", "dogsc_straighten_scale", "dogsc_anchor_begin")):
             raise EngineError("DogSC 核心组件版本不匹配。")
         return dll
     except (OSError, AttributeError) as ex:

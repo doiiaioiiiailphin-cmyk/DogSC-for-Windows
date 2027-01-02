@@ -2,6 +2,15 @@
 import Foundation
 import RecorderCore
 
+private @SCALE@
+
+@_cdecl("dogsc_straighten_scale")
+public func straightenScale(_ value: Double, _ inverse: Int32) -> Double {
+    let scale = EditorSliderScale.centered(knee: 2.5)
+    let range = MediaRotation.adjustmentRange
+    return inverse != 0 ? scale.value(value, in: range) : scale.fraction(value, in: range)
+}
+
 private struct EditorCanvasHost {
     struct Color {
         let alpha:Double
@@ -16,6 +25,20 @@ private struct EditorCanvasHost {
 @SNAP@
 @ALIGNMENT@
     struct Mask { let sourceRect:NormalizedOverlayRect }
+@MOTION_ANCHOR@
+    struct AnchorContext {
+        let project: RecorderProject
+        let media: ProjectTimelineMediaPlan
+        let ratios: [UUID:Double]
+        let duration, playhead, aspect: Double
+
+        func trackingReference(_ anchor: CanvasMotionAnchor, at time: Double) -> NormalizedPoint? {
+            guard case let .screen(clip) = anchor, clip.origin == .automatic else { return nil }
+            return project.trackingReference(for: clip, at: time, pointer: media.pointer) { ratios[$0] ?? aspect }
+        }
+@BEGIN_ANCHOR@
+    }
+@PROJECTION@
 @MOSAIC@
 @HANDLE@
 @STICKER_TYPES@
@@ -32,6 +55,13 @@ private struct EditorCanvasHost {
         let cameraBeforeVisualOverlays:Bool
         @CAMERA_HIT@
     }
+    struct Transform {
+        let sourceAspect:Double
+        let swapsAxes:Bool
+        let cosine:Double
+        let sine:Double
+@ROTATION@
+    }
     struct Scene {
         let baseRect:CompositionRect
         let finalRect:CompositionRect
@@ -39,6 +69,9 @@ private struct EditorCanvasHost {
         let projectionRect:CompositionRect
         let sourceCrop:NormalizedCrop
         let projectionAnchor:NormalizedPoint
+        let sourceContentRect:CompositionRect
+        let mediaTransform:Transform?
+@MAPPING@
     }
     static func interactionTime(_ project:RecorderProject,_ id:UUID,_ current:Double)->Double? {
         if let clip=project.timeline.zoomClips.first(where:{$0.id==id}), clip.origin == .manual, clip.target == .recording {
@@ -61,18 +94,24 @@ private struct EditorCanvasHost {
             out[0]=s.point.x;out[1]=s.point.y;out[2]=s.guideX ?? -1;out[3]=s.guideY ?? -1
         }
         let value=Change(translation:CGSize(width:p[2],height:p[3]))
+        func media(_ i:Int) -> Transform? {
+            guard count>=i+4,p[i]>0 else {return nil}
+            return Transform(sourceAspect:p[i],swapsAxes:p[i+1] != 0,cosine:p[i+2],sine:p[i+3])
+        }
         switch mode {
         case 0:
             // Positions refer to the rendered screen, including its decoration.
             let quad=ProjectedScreenQuad(topLeft:corner(12), topRight:corner(14),
                         bottomRight:corner(16), bottomLeft:corner(18))
             let scene=Scene(baseRect:box(4), finalRect:box(8), projectedQuad:quad, projectionRect:box(20),
-                sourceCrop:.init(x:p[24],y:p[25],width:p[26],height:p[27]),projectionAnchor:normalized(28))
+                sourceCrop:.init(x:p[24],y:p[25],width:p[26],height:p[27]),projectionAnchor:normalized(28),
+                sourceContentRect:count>=41 ? box(33) : box(8),mediaTransform:media(37))
             let liveFocus=normalized(30)
-            @ANCHOR@
-            let pivot=CGPoint(x:rawX,y:rawY)
+            let raw = Self.position(isZoom:false,in:scene,value:scene.projectionAnchor)
+            let pivot=CGPoint(x:raw.x,y:raw.y)
+            let anchorPoint=CanvasMotionAnchorDrag.visible(raw,in:canvasSize)
             let handle=Self.rotationHandlePosition(quad,pivot:pivot,size:canvasSize)
-            @ZOOM@
+            let focusPoint=CanvasMotionAnchorDrag.visible(Self.position(isZoom:true,in:scene,value:liveFocus),in:canvasSize)
             emit(0,pivot);emit(2,handle);emit(4,anchorPoint);emit(6,focusPoint)
             for (i,corner) in OverlayResizeCorner.allCases.enumerated(){
                 let grip=ScreenResizeGrip(quad:quad,corner:corner)
@@ -82,20 +121,8 @@ private struct EditorCanvasHost {
         case 1:
             let origin=CanvasRotationOrigin(id:UUID(),rotationDegrees:p[8],center:point(4),handle:point(6))
             out[0]=origin.degrees(for:value.translation)
-        case 2:
-            let origin=normalized(4)
-            let scale=p[6]
-            @ANCHOR_MOVE@
-            snap(snapped)
-        case 3:
-            let origin=(id:0,focus:normalized(4))
-            let crop=NormalizedCrop(width:p[8],height:p[9])
-            let scene=(baseRect:box(4),focus:origin.focus)
-            @ZOOM_MOVE@
-            snap(snapped)
         case 4:
             let direction=CGSize(width:p[4],height:p[5])
-            let reference=max(p[6],1)
             let origin=p[7]
             let isBase=p[8]>0
             let isInsert=p[9]>0
@@ -133,7 +160,8 @@ private struct EditorCanvasHost {
         case 9,10:
             let quad=ProjectedScreenQuad(topLeft:corner(8),topRight:corner(10),bottomRight:corner(12),bottomLeft:corner(14))
             let screen=Scene(baseRect:box(4),finalRect:box(4),projectedQuad:quad,projectionRect:box(16),
-                sourceCrop:.init(x:p[20],y:p[21],width:p[22],height:p[23]),projectionAnchor:.init(x:0.5,y:0.5))
+                sourceCrop:.init(x:p[20],y:p[21],width:p[22],height:p[23]),projectionAnchor:.init(x:0.5,y:0.5),
+                sourceContentRect:count>=37 ? box(29) : box(4),mediaTransform:media(33))
             let origin=NormalizedOverlayRect(x:p[24],y:p[25],width:p[26],height:p[27])
             if mode==9 {
                 guard let mask=mosaicSelectionQuad(clip:.init(sourceRect:origin),screen:screen) else {return 0}
@@ -147,7 +175,25 @@ private struct EditorCanvasHost {
             func writeRect(_ s:(rect:NormalizedOverlayRect,guideX:Double?,guideY:Double?)) {
                 out[0]=s.rect.x;out[1]=s.rect.y;out[2]=s.rect.width;out[3]=s.rect.height
                 out[4]=s.guideX ?? -1;out[5]=s.guideY ?? -1
+                guard let projection=CanvasMosaicProjection(screen) else { return }
+                let crop=screen.sourceCrop.clamped()
+                func edge(_ index:Int, _ x:Double, _ y:Double) {
+                    let q=projection.project(x,y)
+                    out[index]=q?.x ?? x*canvasSize.width
+                    out[index+1]=q?.y ?? y*canvasSize.height
+                }
+                if let x=s.guideX {
+                    edge(6,x,crop.y)
+                    edge(8,x,crop.y+crop.height)
+                }
+                if let y=s.guideY {
+                    edge(10,crop.x,y)
+                    edge(12,crop.x+crop.width,y)
+                    if let x=s.guideX { edge(14,x,y) }
+                }
             }
+            let start = count>=39 ? point(37) : CGPoint(x:canvasSize.width/2,y:canvasSize.height/2)
+            let value=PointerChange(startLocation:start,location:CGPoint(x:start.x+p[2],y:start.y+p[3]))
             @MOSAIC_MOVE@
         case 11:
             var align=CanvasOverlayAlignment()
@@ -218,4 +264,43 @@ public func canvasGeometry(_ mode:Int32,_ p:UnsafePointer<Double>?,_ count:Int,
     guard let p,let out,count>=33,capacity>=24,(0..<count).allSatisfy({p[$0].isFinite}),
           p[0]>0,p[1]>0 else{return 0}
     return EditorCanvasHost().run(mode,p,count,out)
+}
+
+
+private final class MotionAnchorSession {
+    var drag: EditorCanvasHost.CanvasMotionAnchorDrag
+    let canvas: CGSize
+    init(_ drag: EditorCanvasHost.CanvasMotionAnchorDrag, _ canvas: CGSize) {
+        self.drag = drag
+        self.canvas = canvas
+    }
+}
+
+func beginMotionAnchor(_ project: RecorderProject, _ media: ProjectTimelineMediaPlan, _ ratios: [UUID:Double],
+                       _ duration: Double, _ time: Double, _ aspect: Double, _ id: UUID,
+                       _ screen: FrameScreenScene, _ start: CGPoint, _ canvas: CGSize) -> UnsafeMutableRawPointer? {
+    let context = EditorCanvasHost.AnchorContext(project: project, media: media, ratios: ratios,
+                                                duration: duration, playhead: time, aspect: aspect)
+    let anchor: EditorCanvasHost.CanvasMotionAnchor
+    if let zoom = project.zoomAnimations.first(where: { $0.id == id }) { anchor = .zoom(zoom) }
+    else if let tilt = project.timeline.screenMotionClips.first(where: { $0.id == id }) { anchor = .screen(tilt) }
+    else { return nil }
+    guard let drag = context.beginAnchorDrag(anchor, scene: screen, start: start, canvas: canvas) else { return nil }
+    return Unmanaged.passRetained(MotionAnchorSession(drag, canvas)).toOpaque()
+}
+
+@_cdecl("dogsc_anchor_move")
+public func anchorMove(_ ptr: UnsafeMutableRawPointer?, _ x: Double, _ y: Double,
+                       _ out: UnsafeMutablePointer<Double>?) -> Int32 {
+    guard let ptr, let out, x.isFinite, y.isFinite else { return 0 }
+    let session = Unmanaged<MotionAnchorSession>.fromOpaque(ptr).takeUnretainedValue()
+    guard let r = session.drag.move(by: CGSize(width:x,height:y), canvas: session.canvas) else { return 0 }
+    out[0]=r.point.x;out[1]=r.point.y;out[2]=r.guideX ?? -1;out[3]=r.guideY ?? -1
+    out[4]=session.drag.handle.x;out[5]=session.drag.handle.y
+    return 1
+}
+
+@_cdecl("dogsc_anchor_end")
+public func anchorEnd(_ ptr: UnsafeMutableRawPointer?) {
+    if let ptr { Unmanaged<MotionAnchorSession>.fromOpaque(ptr).release() }
 }

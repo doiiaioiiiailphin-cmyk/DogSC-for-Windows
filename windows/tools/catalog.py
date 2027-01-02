@@ -87,18 +87,25 @@ class Reader:
 
 def generate(application=False):
     text = SOURCE.read_text(encoding="utf8")
+    titles = SOURCE.with_name("AgentTitleCatalog.swift").read_text(encoding="utf8")
     names = {}
-    for item in re.finditer(r"private static let (\w+)[^=\n]*=\s*", text):
+    for item in re.finditer(r"private static let (\w+)[^=\n]*=\s*", text + "\n" + titles):
         key = item.group(1)
-        names[key] = Reader(text[item.end() :], names).value()
+        names[key] = Reader(item.string[item.end() :], names).value()
     out = []
     section = text.split("public static let all:")[1].split("public static let applicationMethods")[0]
     section = section.split("public static let applicationTools:")[int(application)]
+    if not application:
+        entries = re.findall(r"static let (title\w+) = (AgentToolSpec\(.*?\))(?=\n\n|\n\})", titles, re.S)
+        if len(entries) != 4:
+            raise ValueError("Title tool declarations changed")
+        for key, definition in entries:
+            section = re.sub(r"\b" + key + r"\b(?=,)", lambda _: definition, section)
     for part in section.split("AgentToolSpec(")[1:]:
         data = Reader(part, names).fields()
         schema = dict(type="object", properties=data.get("properties", {}), required=data.get("required", []))
         out.append(dict(name=data["name"], description=data["description"], inputSchema=schema))
-    if len({entry["name"] for entry in out}) != (5 if application else 39):
+    if len({entry["name"] for entry in out}) != (9 if application else 47):
         raise ValueError("Unexpected upstream tool count")
     return out
 

@@ -17,7 +17,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT.parent / "dogsc" / "Sources" / "RecorderCore"
-SOURCE_SHA = "81b45fb3f5818812ffa73ea0c754b34aabda4469"
+SOURCE_SHA = "648c2d704bb6df415c0b659544695da46e3e5189"
 BRIDGE = ROOT / "native-core"
 WORK = ROOT / ".build" / "swift"
 TOOL = Path(os.environ.get("DOGSC_SWIFT_ROOT") or WORK / "tool").absolute()
@@ -32,12 +32,12 @@ def sha(file):
 
 def sources():
     tracked = sorted(SOURCE.rglob("*.swift"))
-    if len(tracked) != 66:
-        raise ValueError("Expected 66 Swift sources in upstream 0.4.4")
+    if len(tracked) != 68:
+        raise ValueError("Expected 68 Swift sources in upstream 0.4.5")
     git = ["git", "-C", str(SOURCE)]
     tag = subprocess.check_output(git+["rev-parse","HEAD"],text=True).strip()
     if tag != SOURCE_SHA or subprocess.check_output(git+["status","--porcelain","--","."]):
-        raise ValueError("Original RecorderCore files must match DogSC 0.4.4")
+        raise ValueError("Original RecorderCore files must match DogSC 0.4.5")
     return tracked
 
 def swift_ui_excerpts():
@@ -73,7 +73,7 @@ def audition_excerpts():
         if "/" not in path:path="MediaEngine/"+path
         f=app/(path+".swift")
         if subprocess.check_output(["git","-C",str(app),"status","--porcelain","--",str(f)]):
-            raise ValueError("Original interaction samples must match DogSC 0.4.4")
+            raise ValueError("Original interaction samples must match DogSC 0.4.5")
         return f.read_text(encoding="utf8")
     score=get("MotionSoundScore")
     palette=get("MotionSoundPalette")
@@ -175,6 +175,7 @@ def compile_core(bridge_only=False):
     from native_chrome import render_chrome,render_background
     from native_agent import render_agent
     from native_canvas import render_canvas
+    from native_ink import original_ink
     files = sources()
     OBJ.mkdir(exist_ok=True,parents=True)
     if not all(p.is_file() for p in (BIN/"swift-frontend.exe",BIN/"lld-link.exe",LIB/"swiftrt.obj")):
@@ -203,7 +204,7 @@ def compile_core(bridge_only=False):
     run(*options,"-package-name","dogsc","-O","-c","-module-name","DogSCCore",rel(swift_ui_excerpts()),rel(audition_excerpts()),
         rel(original_opening()),rel(optics_coordinates()),rel(render_motion(OBJ)),rel(render_envelope(OBJ)),
         rel(render_timeline(OBJ)),rel(render_placement(OBJ)),rel(render_overlay(OBJ)),
-        rel(render_chrome(OBJ)),rel(render_background(OBJ)),rel(render_agent(OBJ)),rel(render_canvas(OBJ)),
+        rel(render_chrome(OBJ)),rel(render_background(OBJ)),rel(render_agent(OBJ)),rel(render_canvas(OBJ)),rel(original_ink()),
         *(rel(p) for p in opening_stage()),*(rel(p) for p in original_framing()),
         *(rel(p) for p in sorted(BRIDGE.glob("*.swift")) if p.stem!="CryptoKit"),"-o",rel(OBJ/"Bridge.obj"))
     # Each Swift module is compiled separately and linked into one DLL.

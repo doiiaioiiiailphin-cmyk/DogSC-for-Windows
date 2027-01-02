@@ -22,6 +22,7 @@ private enum SceneError: Error { case invalidRange, invalidBuffer, invalidSource
 private final class NativeScene {
     let document: RecorderProject
     let media: ProjectTimelineMediaPlan
+    let sourceRatios: [UUID:Double]
     let aspects: RecordingAspectTransitions
     let duration: Double
     let fps: Int
@@ -58,6 +59,7 @@ private final class NativeScene {
             frames[s.id]=project.canvas.screenFrame
         }
         let plan=try ProjectTimelineMediaPlan(sourceSequence:project.timeline.sourceSequence,sources:sources)
+        sourceRatios=sourceAspects
         media=plan
         var styles=[UUID:SegmentSceneStyle]()
         var segmentCrops=[UUID:NormalizedCrop]()
@@ -83,8 +85,8 @@ private final class NativeScene {
     }
 
     func write(_ f: FrameScene, _ out: UnsafeMutablePointer<Double>, _ capacity: Int) -> Int32 {
-        guard capacity>=112 else { return 0 }
-        for i in 0..<112 {out[i]=0}
+        guard capacity>=116 else { return 0 }
+        for i in 0..<116 {out[i]=0}
         func rect(_ i:Int,_ r:CompositionRect) {
             out[i]=r.x;out[i+1]=r.y;out[i+2]=r.width;out[i+3]=r.height
         }
@@ -153,8 +155,12 @@ private final class NativeScene {
         out[109]=s.focusBandAngle == nil ? 0 : 1
         out[110]=s.focalPoint?.x ?? lens.x
         out[111]=s.focalPoint.map { bounds.maxY-$0.y } ?? lens.y
+        if let m=s.mediaTransform {
+            out[112]=m.sourceAspect;out[113]=m.swapsAxes ? 1 : 0
+            out[114]=m.cosine;out[115]=m.sine
+        }
         if let layers {
-            return layers.write(frame:f,time:f.time,output:out+112,size:capacity-112)
+            return layers.write(frame:f,time:f.time,output:out+116,size:capacity-116)
         }
         return 1
     }
@@ -184,7 +190,7 @@ public func sceneCreate(_ raw:UnsafePointer<UInt8>?,_ count:Int,
 @_cdecl("dogsc_scene_evaluate")
 public func sceneEvaluate(_ handle:UnsafeMutableRawPointer?,_ p:UnsafePointer<Double>?,
                           _ out:UnsafeMutablePointer<Double>?,_ count:Int) -> Int32 {
-    guard let handle,let p,let out,count>=112,p[1]>=1,p[2]>=1,p[3]>0,
+    guard let handle,let p,let out,count>=116,p[1]>=1,p[2]>=1,p[3]>0,
           (0..<8).allSatisfy({p[$0].isFinite}) else {return 0}
     let scene=Unmanaged<NativeScene>.fromOpaque(handle).takeUnretainedValue()
     let camera=p[4]>0 && p[5]>0 ? CompositionSize(width:p[4],height:p[5]) : nil
@@ -212,7 +218,7 @@ public func shotBinding(_ ptr:UnsafeMutableRawPointer?,_ raw:UnsafePointer<CChar
     guard let ptr,let raw,let id=UUID(uuidString:String(cString:raw)),
           t.isFinite,a.isFinite,b.isFinite else{return nil}
     let scene=Unmanaged<NativeScene>.fromOpaque(ptr).takeUnretainedValue()
-    guard let data=runShotBinding(scene.document,scene.media,id,t,scene.duration,command,a,b) else{return nil}
+    guard let data=runShotBinding(scene.document,scene.media,scene.sourceRatios,id,t,scene.duration,command,a,b) else{return nil}
     let output=UnsafeMutablePointer<UInt8>.allocate(capacity:max(1,data.count))
     length.pointee=data.count
     data.copyBytes(to:output,count:data.count)
@@ -233,6 +239,18 @@ public func timelineCut(_ ptr:UnsafeMutableRawPointer?,_ raw:UnsafePointer<CChar
     length.pointee=data.count
     data.copyBytes(to:output,count:data.count)
     return output
+}
+
+@_cdecl("dogsc_anchor_begin")
+public func anchorBegin(_ ptr: UnsafeMutableRawPointer?, _ raw: UnsafePointer<CChar>?,
+                        _ p: UnsafePointer<Double>?) -> UnsafeMutableRawPointer? {
+    guard let ptr, let raw, let p, let id=UUID(uuidString:String(cString:raw)),
+          (0..<6).allSatisfy({p[$0].isFinite}),p[1]>0,p[2]>0,p[3]>0 else {return nil}
+    let scene=Unmanaged<NativeScene>.fromOpaque(ptr).takeUnretainedValue()
+    let size=CompositionSize(width:p[1],height:p[2])
+    let screen=scene.frame(p[0],size,p[3],nil,nil,nil).screen
+    return beginMotionAnchor(scene.document,scene.media,scene.sourceRatios,scene.duration,p[0],p[3],id,
+                             screen,CGPoint(x:p[4],y:p[5]),CGSize(width:p[1],height:p[2]))
 }
 
 @_cdecl("dogsc_canvas_preview_time")
@@ -280,7 +298,7 @@ public func zoomEnvelope(_ ptr:UnsafeMutableRawPointer?,_ raw:UnsafePointer<CCha
 @_cdecl("dogsc_scene_screen_demo")
 public func screenDemo(_ ptr:UnsafeMutableRawPointer?,_ playhead:Double,_ elapsed:Double,_ aspect:Double,
                        _ reduced:Int32,_ out:UnsafeMutablePointer<Double>?,_ count:Int)->Double {
-    guard let ptr,let out,playhead.isFinite,elapsed.isFinite,aspect>0,count>=112 else{return 0}
+    guard let ptr,let out,playhead.isFinite,elapsed.isFinite,aspect>0,count>=116 else{return 0}
     let scene=Unmanaged<NativeScene>.fromOpaque(ptr).takeUnretainedValue()
     let project=scene.document
     let local=project.timeline.recordingSegment(atOutputTime:playhead)?.sceneStyle

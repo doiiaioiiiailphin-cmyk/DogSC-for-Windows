@@ -50,7 +50,7 @@ def remember_image(doc, settings, reason):
             reason in ("撤销", "重做", "删除", "取消", "添加", "粘贴", "导入素材")):
         return
     item = doc.lookup(doc.selection[0])
-    if not item or item.get("type") != "image":
+    if not item or item.get("type") != "image" or item.get("design"):
         return
     _, (before, _, _) = doc.undo_stack[-1]
     old = next((e for e in before["effects"] if e["id"] == item["id"] and e["type"] == "image"), None)
@@ -61,9 +61,12 @@ def remember_image(doc, settings, reason):
         settings.setValue(PREFERENCE, json.dumps({"version": 1, **updated}, separators=(",", ":")))
 
 
-def layer_for(document, start, duration):
+def layer_for(document, start, duration, preferred=None):
     spans = [(e["start"], e["duration"], e.get("layer", 0)) for e in document.data["effects"]
              if is_sticker(e) or e.get("type") in ("motion", "video")]
+    if preferred is not None and not any(k == preferred and a < start+duration-1e-6 and a+b > start+1e-6
+                                         for a,b,k in spans):
+        return preferred
     return visual_layer(spans, start, duration)
 
 

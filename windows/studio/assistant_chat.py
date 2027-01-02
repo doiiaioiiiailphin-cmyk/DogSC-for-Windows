@@ -272,7 +272,7 @@ class Chat(QObject):
         try:
             context = [(m["role"],m["text"]) for m in self.messages[:-1]
                        if m["role"] in ("user","assistant") and m.get("text")]
-            return run_request(self.editor, prompt, on_progress=relay(self.on_progress),
+            return run_request(self.editor, prompt, thread=self.thread, on_progress=relay(self.on_progress),
                 on_step=relay(self.on_step), on_applied=relay(self.on_applied),
                 on_result=relay(self.on_result), on_reply=relay(self.reply),
                 on_error=relay(lambda message:self.reply(message,error=True)),

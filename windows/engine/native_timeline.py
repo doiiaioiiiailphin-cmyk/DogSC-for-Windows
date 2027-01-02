@@ -64,10 +64,15 @@ class OverlayDrag:
             records.extend(e for e in doc.data["effects"]
                            if e["type"]=="subtitle" and e["id"] not in selected)
         values=[v for e in records for v in (e["start"],e["duration"],OVERLAY_KINDS[e["type"]])]
+        loop = None
+        if edge == "left" and item["type"]=="image" and str(item.get("path")).lower().endswith(".gif"):
+            from .gif_frames import gif_period
+            loop = gif_period(item["path"])
         values.extend((item.get("in") or 0.,item.get("speed") or 1.,item.get("source_duration") or 0.,
-                       bool(item.get("is_freeze"))))
+                       bool(item.get("is_freeze")),bool(item.get("title_scene_id")),
+                       loop or 0.))
         raw=(c.c_double*len(values))(*values)
-        self._out=(c.c_double*(2*len(moving)))()
+        self._out=(c.c_double*(2*len(moving)+1))()
         self._sample=sample
         self._handle=begin(raw,len(values),len(moving),{"left":1,"right":2}.get(edge,0),doc.duration)
         if not self._handle:
@@ -77,6 +82,7 @@ class OverlayDrag:
     def values(self,delta):
         if not self.close.alive or not self._sample(self._handle,delta,self._out,len(self._out)):
             raise ValueError("Invalid timeline overlay sample")
+        self.source_start = self._out[-1]
         return {key:(self._out[i*2],self._out[i*2+1]) for i,key in enumerate(self.ids)}
 
 

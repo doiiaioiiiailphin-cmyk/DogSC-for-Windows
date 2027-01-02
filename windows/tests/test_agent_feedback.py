@@ -136,7 +136,7 @@ class AgentInk(unittest.TestCase):
     def test_native_source_digit_metrics_generalize(self):
         d=metrics()["sizes"]
         numeric=d["@numeric"]
-        self.assertEqual(len(metrics()["tools"]),39)
+        self.assertEqual(len(metrics()["tools"]),47)
         for span,offset,expected in ((3723,3708,"1:02:03"),(36128,36102,"10:02:08")):
             n=self.view|dict(duration=99999,documentWidth=99999*16,offset=offset*16,segments=[],reduced=True)
             r=self.a.step(110,view=n,clear=True,work=cue("canvas.snapshot",[[span,span]],duration=99999))
@@ -151,6 +151,23 @@ class AgentInk(unittest.TestCase):
         self.assertIn("123",label["text"])
         self.assertAlmostEqual(label["textSize"][0]-d["AI · 写入 1 条字幕"][0],2*numeric[0])
         self.assertEqual(big["until"],0)
+
+    def test_work_cues_and_export_status(self):
+        from studio.assistant_feedback import _metadata
+        actions = (("pointer.events", {}, "pointer", "查看鼠标轨迹"),
+                   ("marker.add", dict(phase="succeeded", commit=[[2,2]]), "marker", "已添加标记"),
+                   ("audio.export", {}, "prepare", "准备音频"),
+                   ("html.preview", {}, "motionPreview", "预览动效"))
+        for index, (method, args, phase, title) in enumerate(actions):
+            frame = self.a.step(101 + index, view=self.view | dict(reduced=True), clear=True,
+                                work=cue(method, [[1,3]], **args))
+            self.assertEqual(frame["phase"], phase)
+            self.assertEqual(next(all_labels(frame))["text"], "AI · " + title)
+        for state, title in (("completed", "已导出视频"), ("exporting", None), ("failed", "导出失败"),
+                             ("unavailable", "导出文件已移除或更改"), ("cancelled", "已取消视频导出")):
+            info = _metadata("video.exportStatus", {}, dict(state=state, path="private"))
+            self.assertNotIn("private", info[1])
+            self.assertEqual(self.a.step(106, metadata=info).get("title"), title)
 
     def test_validation_with_malformed_or_large_requests(self):
         with self.assertRaises(EngineError):

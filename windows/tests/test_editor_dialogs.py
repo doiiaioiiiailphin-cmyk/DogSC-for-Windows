@@ -146,15 +146,15 @@ class EditorDialogTests(unittest.TestCase):
             dialog = AttributeDialog(self.owner, payload, 3)
             dialog.show()
             self.app.processEvents()
-            self.assertEqual(len(dialog.fields),5)
+            self.assertEqual(len(dialog.fields),6)
             self.assertEqual(dialog.width(),344)
-            self.assertEqual(dialog.height(),309)
-            self.assertEqual(dialog.card.geometry().getRect(),(20,74,304,169))
+            self.assertEqual(dialog.height(),340)
+            self.assertEqual(dialog.card.geometry().getRect(),(20,74,304,200))
             for index,(box,_) in enumerate(dialog.fields):
                 self.assertEqual(box.geometry().getRect(),(12,15+31*index,280,16))
             if lang=="zh":
                 self.assertEqual(dialog.select_all.geometry().getRect(),(276,32,48,15))
-                self.assertEqual(dialog.apply.geometry().getRect(),(274,259,50,30))
+                self.assertEqual(dialog.apply.geometry().getRect(),(274,290,50,30))
             self.assertEqual(dialog.selected(), payload["groups"])
             doc.paste_attributes(payload, dialog.selected())
             for key in ("camera_mirror", "vignette", "cursor_size"):

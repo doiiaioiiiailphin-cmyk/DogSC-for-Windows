@@ -173,6 +173,8 @@ def video_controls(ui):
     position(ui,"画布位置",edges=True)
     ui.slider("大小","w",10,150,1.,"%",100,fn=lambda width:update("大小",width=width))
 
+    from .media_rotation import controls
+    controls(ui, item, video=True)
     section(ui,"蒙版","shape")
     ui.inputs["shape"]=ui._segments(SHAPES,shape,lambda s:update("调整视频蒙版",True,shape=s))
     if shape=="rounded":

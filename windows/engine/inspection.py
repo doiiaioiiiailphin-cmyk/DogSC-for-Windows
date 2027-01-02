@@ -82,7 +82,8 @@ def _card_aspect(clip, style):
     w, h = _dimensions(clip["path"])
     crop = clip.get("crop") or (0., 0., 1., 1.)
     ratio = w * max(.00001, crop[2]) / (h * max(.00001, crop[3]))
-    return 1/ratio if round(style.get("rotation", 0)/90) % 2 else ratio
+    turns = (clip.get("media_rotation") or {}).get("quarterTurns",0)
+    return 1/ratio if (round(style.get("rotation", 0)/90)+turns) % 2 else ratio
 
 
 def _settle(project, clips, index, t, style):
@@ -115,7 +116,8 @@ def _settle(project, clips, index, t, style):
                     style[key] = mix(old[key], style[key], p)
         family = _family(style["frame"])
         if family and family == _family(old["frame"]) and (
-                prior.get("path") != current.get("path") or prior.get("crop") != current.get("crop")):
+                prior.get("path") != current.get("path") or prior.get("crop") != current.get("crop")
+                or prior.get("media_rotation") != current.get("media_rotation")):
             try:
                 style["_card_aspect"] = mix(_card_aspect(prior, old), _card_aspect(current, style), p)
             except (ValueError, RuntimeError, OSError):
@@ -241,7 +243,7 @@ def frame_geometry(project: dict, t: float, width: int, height: int) -> dict:
         zoom = pose.zoom
         screen_bounds(result, pose, layout)
         if "_scene" in style and style.get("fit", "contain") == "contain":
-            result["canvas_frame"] = tuple(style["_scene"][:61])
+            result["canvas_frame"] = tuple(style["_scene"][:116])
     if layers:
         from .overlays import measure_layers
         if not hasattr(_measurements, "text"):

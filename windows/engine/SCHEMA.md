@@ -61,7 +61,7 @@
 | camera_zoom、camera_scale、camera_focus_x、camera_focus_y、camera_beauty | 主画面放大时的相机倍率、蒙版内放大倍率、蒙版内焦点、美颜强度 0..1 |
 | camera_whitening、camera_fullscreen、camera_behind、camera_crop | 独立亮肤强度 0..1、全屏、摄像头位于贴纸后方、相机原画裁切 [x,y,w,h] |
 | volume、system_volume、mic_volume、camera_volume | 主轨总增益、系统音、麦克风、摄像头独立音轨各自的线性增益 0..3。另有 system_muted 和 mic_muted |
-| match_loudness | 试听和导出采用 48 kHz 双级 K 加权及门控，目标 -16 LUFS，最大增益 14 dB，峰值上限 -1.5 dBFS。静音与短促点击不自动提响 |
+| match_loudness | 试听和导出采用 48 kHz 双级 K 加权及门控，目标 -16 LUFS。单独录制的系统声最多提升 24 dB，有同组麦克风人声时取消系统声提升。人声及最终混音最多提升 14 dB，峰值上限 -1.5 dBFS。静音与短促点击不自动提响 |
 | click_sounds、typing_sounds、motion_sounds | 独立布尔开关，默认关闭。触发时刻来自指针 JSONL 中的点击、typing 活动，以及运镜轨的推进和退出。不会读取系统键盘 |
 | click_sound、typing_sound、motion_sound | 依次可选 quiet/crisp/trackpad、felt/walnut/laptop/typewriter、bass/original。相应的 click_volume、typing_volume、motion_volume 取 0..1 |
 

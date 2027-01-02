@@ -91,9 +91,9 @@ class ProjectedEdit(unittest.TestCase):
         state=SimpleNamespace(snapshot=dict(style={},clips=[],effects=[source]),
                               closed=False,audio_key="unchanged")
         with patch("studio.monitor.fingerprint",return_value="unchanged") as sig, \
-                patch("studio.monitor.Path.stat",return_value=SimpleNamespace(st_mtime_ns=11)):
+                patch("studio.monitor.file_signature",return_value=(5,128,11)):
             Monitor._mix_audio(state)
-        self.assertEqual(sig.call_args.args[0][3],{"screen.mp4":11,"source.wav":11})
+        self.assertEqual(sig.call_args.args[0][3],{"screen.mp4":(5,128,11),"source.wav":(5,128,11)})
 
 
 class DragFeedback(unittest.TestCase):
@@ -229,6 +229,52 @@ class DragFeedback(unittest.TestCase):
         self.assertIsNone(self.t.incoming.gap)
         self.t.hide()
         self.clean()
+
+    def test_sticker_drag_preserves_overlay_and_uses_poster(self):
+        from studio.ink_library import items
+        from studio.ink_shelf import StickerTile
+        record=items()["ink.arrow.minimal"]
+        shelf=SimpleNamespace(personal=SimpleNamespace(data={"stars":[]}))
+        tile=StickerTile(shelf,record,73)
+        try:
+            mime=QMimeData()
+            mime.setData(TITLE_MIME,tile.key.encode("ascii"))
+            self.enter(mime=mime,source=tile)
+            self.assertEqual(self.t.incoming.item.name,record["title"])
+            self.assertFalse(self.t.incoming.item.poster.isNull())
+            self.assertIsNone(self.t.incoming.gap)
+            self.assertTrue(self.event(Move,self.point("sticker",9.)))
+            self.assertAlmostEqual(self.t.drag_line,8.75)
+            calls=[]
+            self.t.dropTitle.connect(lambda *args:calls.append(args))
+            self.assertTrue(self.event(Drop,self.point("sticker",9.)))
+            self.assertEqual(calls,[({"stickerID":tile.key,"layer":0},8.75)])
+            self.clean()
+        finally:
+            tile.deleteLater()
+
+    def test_dynamic_title_scene_role_preview_and_drop(self):
+        from studio.title_shelf import SceneTile, art
+        shelf=SimpleNamespace(ui=None,posters={})
+        calls=[]
+        self.t.dropTitle.connect(lambda *args:calls.append(args))
+        for main in (False,True):
+            scene=next(k for k,v in art.SCENES.items() if v["overlay"]!=main)
+            tile=SceneTile(shelf,scene=scene)
+            try:
+                mime=QMimeData()
+                mime.setData(TITLE_MIME,tile.face.encode("ascii"))
+                self.enter(mime=mime,source=tile)
+                self.assertTrue(self.event(Move,self.point("screen",3.)))
+                self.assertEqual(self.t.incoming.gap is not None,main)
+                if main:
+                    self.assertTrue(self.t.incoming.gap.splits)
+                self.assertTrue(self.event(Drop,self.point("screen",9.)))
+                spec,at=calls[-1]
+                self.assertEqual(spec["on_main"],main)
+                self.assertAlmostEqual(at,9. if main else max(0.,9.-tile.title_duration))
+            finally:
+                tile.deleteLater()
 
     def test_external_hover_never_opens_unknown_file(self):
         path=str(Path.cwd()/"untrusted.mp4")

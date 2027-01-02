@@ -6,10 +6,10 @@ import json
 import math
 from pathlib import Path
 from secrets import randbits
+import sys
+import threading
 
-import av
-import numpy as np
-from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QObject, QRect, Qt, QTimer, QUrl
+from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QObject, QRect, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
 from PySide6.QtWebEngineCore import (
@@ -114,6 +114,8 @@ class Page(QWebEnginePage):
 
 
 class Renderer(QObject):
+    pose = Signal(object)
+
     def __init__(self, app, payload, send):
         super().__init__(app)
         self.app = app
@@ -128,6 +130,11 @@ class Renderer(QObject):
             raise ValueError("无效的画布、帧率或动效时长")
         self.index = 0
         self.inspect_only = bool(payload.get("inspect_only"))
+        self.title_canvas = bool(payload.get("title_canvas"))
+        self.designer = bool(self.title_canvas and self.times and payload.get("designer"))
+        self.interactive = self.designer or bool(self.times and payload.get("interactive"))
+        self.live_pixels = False
+        self.span = float(payload.get("duration", 0.))
         self.inspect_frame = int(payload.get("inspect_frame", -1))
         self.closed = False
         self.stamp = QColor()
@@ -144,6 +151,9 @@ class Renderer(QObject):
         self.view.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
         self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.page = Page(self.profile, self.view)
+        self.accelerated = self.designer and bool(payload.get("live_preview"))
+        if self.accelerated:
+            self.page.settings().setAttribute(QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled, True)
         self.view.setPage(self.page)
         # 1080 CSS px on the shorter side, including portrait and 4K projects.
         # Chromium's permitted zoom range is 0.25..5; very small previews are
@@ -160,6 +170,9 @@ class Renderer(QObject):
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(lambda: self.fail("HTML 动效渲染超时"))
         if not self.times:
+            # Interactive canvas workers never encode movies. Avoid loading
+            # the video and array runtimes on their first editable frame.
+            import av
             self.output = av.open(str(self.path), "w", format="mov")
             self.stream = self.output.add_stream("qtrle", rate=self.rate)
             self.stream.width, self.stream.height = self.width, self.height
@@ -176,7 +189,39 @@ class Renderer(QObject):
             self.fail("无法加载 HTML 动效")
             return
         self.send(progress=0.)
-        self.draw()
+        if self.interactive:
+            self.timer.stop()
+            self.pose.connect(self.draw_pose,Qt.ConnectionType.QueuedConnection)
+            threading.Thread(target=self.receive,daemon=True).start()
+        else:
+            self.draw()
+
+    def receive(self):
+        try:
+            for line in sys.stdin.buffer:
+                self.pose.emit(json.loads(line))
+        finally:
+            self.pose.emit(None)
+
+    def draw_pose(self, pose):
+        if self.closed:
+            return
+        if pose is None:
+            self.shutdown(0)
+            return
+        if not self.designer:
+            self.times[0] = float(pose["time"])
+            self.draw()
+            return
+        self.timer.start(15000)
+        self.live_pixels = bool(pose.pop("rgba", False))
+        if self.live_pixels:
+            self.width, self.height = int(pose["size"]["width"]), int(pose["size"]["height"])
+        state=json.dumps(pose,allow_nan=False,separators=(",",":"))
+        setup=f"""const state = {state};
+            dogsc.design(state.design,state.seconds,state.size,state.selected);
+            dogsc.params(state.params);"""
+        self.draw_title(float(pose["time"]),setup)
 
     def terminated(self, status, code):
         if not self.closed:
@@ -187,6 +232,9 @@ class Renderer(QObject):
             return
         self.timer.start(15000)
         time = float(self.times[self.index]) if self.times else float(self.index / self.rate)
+        if self.title_canvas:
+            self.draw_title(time)
+            return
         js = ("(()=>{if(typeof window.__dogscDraw !== 'function')return 'missing';"
               f"window.__dogscDraw({time});return 'pending';}})()")
         self.page.runJavaScript(js, self.poll)
@@ -263,31 +311,147 @@ class Renderer(QObject):
             return
         QTimer.singleShot(8, lambda: self.wait_stamp(present))
 
-    def snapshot(self):
+    def draw_title(self, time, setup=""):
+        # Built-in Canvas pages have exactly one visual layer. Reading its
+        # RGBA pixels bypasses Chromium's screen-compositor fence, retaining
+        # the true source alpha and full native output resolution at any DPI.
+        if not setup and not self.index:
+            setup = """const read = id => JSON.parse(document.getElementById(id).textContent);
+                dogsc.design(read('dogsc-design'), %s, {width:%s,height:%s}, '');
+                dogsc.params(read('dogsc-params'));""" % (self.span,self.width,self.height)
+        self.page.runJavaScript("""(() => {
+            window.__titleReady = false;
+            try {
+              %s
+              dogsc.seek(%s).then(() => {window.__titleReady = true;},
+                () => {window.__titleReady = 'error';});
+            } catch (_) { window.__titleReady='error'; }
+            return true;
+        })()""" % (setup,time),lambda _: self.read_title())
+
+    def read_title(self, png_only=False):
+        if self.closed:
+            return
+        # A movie needs straight RGBA, not an intermediate PNG. Chromium
+        # already has the exact pixels at this pose. Qt's Python JS callback
+        # converts an ArrayBuffer through UTF-8, corrupting arbitrary octets;
+        # carry each byte as its own code point instead. Bound the IPC message
+        # and keep the PNG path for stills, designers and very large canvases.
+        direct = (self.live_pixels or not self.times) and not png_only and self.width*self.height <= 4096*2160
+        transfer = """
+            if (c.width === %d && c.height === %d) {
+                let ctx = c.getContext('2d');
+                // Repeated getImageData on the stage makes Chromium move it to
+                // software. Keep a separate, same-size readback surface. Copy
+                // replaces transparent pixels too, including a fully blank pose.
+                if (%s && typeof OffscreenCanvas !== 'undefined') {
+                    let dst = window.__dogscCopy;
+                    if (!dst || dst.width !== c.width || dst.height !== c.height)
+                        dst = window.__dogscCopy = new OffscreenCanvas(c.width,c.height);
+                    ctx = dst.getContext('2d', {willReadFrequently:true});
+                    ctx.globalCompositeOperation = 'copy';
+                    ctx.drawImage(c,0,0);
+                }
+                const a = ctx.getImageData(0,0,c.width,c.height).data;
+                // Most overlays leave transparent margins. Skip only complete
+                // zero pixels; do not threshold the soft edge of a shadow.
+                const words = new Uint32Array(a.buffer);
+                let begin = 0, end = words.length;
+                while (begin < end && !words[begin]) ++begin;
+                while (end > begin && !words[end-1]) --end;
+                const pos = n => (4*n).toString(16).padStart(8,'0');
+                const chunks = ['raw:', pos(begin), pos(end)];
+                for (let i=4*begin; i<4*end; i+=16384)
+                    chunks.push(String.fromCharCode.apply(null,a.subarray(i,Math.min(i+16384,4*end))));
+                return chunks.join('');
+            }
+        """ % (self.width,self.height,json.dumps(self.accelerated)) if direct else ""
+        self.page.runJavaScript("""(() => {
+            if (window.__titleReady!==true) return window.__titleReady;
+            const c=document.getElementById('stage');
+            %s
+            return c.toDataURL("image/png").split(",")[1];
+        })()""" % transfer,self.take_title)
+
+    def take_title(self,raw):
+        if self.closed:
+            return
+        if raw is False:
+            QTimer.singleShot(2,self.read_title)
+        elif isinstance(raw,str) and raw and raw!="error":
+            self.timer.stop()
+            if self.interactive and not raw.startswith("raw:"):
+                self.send(png=raw)
+            elif raw.startswith("raw:"):
+                try:
+                    size = self.width*self.height*4
+                    offset = int(raw[4:12],16)
+                    end = int(raw[12:20],16)
+                    pixels = memoryview(raw.encode("latin-1"))[20:]
+                    if not 0 <= offset <= end <= size or end-offset != len(pixels) or offset%4 or end%4:
+                        raise ValueError()
+                except ValueError:
+                    self.timer.start(15000)
+                    self.read_title(png_only=True)
+                    return
+                if self.live_pixels:
+                    self.send(rgba=pixels, offset=offset)
+                    return
+                if len(pixels) == size:
+                    image = QImage(pixels,self.width,self.height,QImage.Format.Format_RGBA8888)
+                else:
+                    image = QImage(self.width,self.height,QImage.Format.Format_RGBA8888)
+                    image.fill(0)
+                    image.bits()[offset:end] = pixels
+                self.snapshot(image)
+            else:
+                self.snapshot(QImage.fromData(QByteArray.fromBase64(raw.encode("ascii")),"PNG"))
+        else:
+            self.fail("读取动效画面失败")
+
+    def snapshot(self,image=None):
         if self.closed:
             return
         try:
-            image = self.view.grab().toImage()
+            if image is None:
+                image = self.view.grab().toImage()
             if image.isNull():
                 raise ValueError("读取动效画面失败")
             if image.width() != self.width or image.height() != self.height:
                 image = image.scaled(self.width, self.height, Qt.AspectRatioMode.IgnoreAspectRatio,
                                      Qt.TransformationMode.SmoothTransformation)
+            if self.interactive:
+                buf = QBuffer()
+                buf.open(QIODevice.OpenModeFlag.WriteOnly)
+                if not image.save(buf, "PNG"):
+                    raise OSError("动效预览保存失败")
+                self.timer.stop()
+                self.send(png=bytes(buf.data().toBase64()).decode("ascii"))
+                return
+            index = self.index
+            self.index += 1
+            pipelined = self.title_canvas and not self.times and self.index < self.frames
             if self.times:
-                if not image.save(str(self.path / f"{self.index}.png"), "PNG"):
+                if not image.save(str(self.path / f"{index}.png"), "PNG"):
                     raise OSError("动效预览保存失败")
             else:
+                if pipelined:
+                    # Qt serializes the callbacks, so at most one frame can
+                    # be in flight while PyAV encodes this one.
+                    self.draw()
                 image = image.convertToFormat(QImage.Format.Format_RGBA8888)
+                import av
+                import numpy as np
                 pixels = np.frombuffer(image.constBits(), np.uint8).reshape(self.height, self.width, 4)
-                frame = av.VideoFrame.from_ndarray(pixels, format="rgba").reformat(format="argb")
+                frame = av.VideoFrame.from_numpy_buffer(pixels, format="rgba").reformat(format="argb")
                 frame.time_base = 1 / self.rate
-                frame.pts = self.index
+                frame.pts = index
                 for packet in self.stream.encode(frame):
                     self.output.mux(packet)
-            self.index += 1
             self.send(progress=self.index / self.frames)
             if self.index < self.frames:
-                self.draw()
+                if not pipelined:
+                    self.draw()
                 return
             if not self.times:
                 for packet in self.stream.encode(None):

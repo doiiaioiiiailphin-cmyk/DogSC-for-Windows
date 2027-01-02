@@ -112,6 +112,9 @@ class EditorOperations:
             self.switch(cmd)
             return
         if cmd=="find_asset":
+            if self.library.section=="stickers" and self.library.isVisible():
+                self.library.ink_shelf.search.setFocus()
+                return
             self.switch("media")
             self.library.shelf.toggle_search(True)
             return
@@ -816,6 +819,9 @@ class EditorOperations:
     def _save_project(self, as_copy):
         d = self.doc
         d.commit()
+        from .title_scenes import wait_titles
+        if not wait_titles(self):
+            return False
         create = as_copy or self.origin is None
         if create:
             base = self.source if self.source.is_dir() else self.source.parent
@@ -916,7 +922,8 @@ class EditorOperations:
     def autosave(self):
         if self.is_closed or self._closing or self._manual_save or self._auto_job:
             return
-        if self.doc._gesture is not None:
+        from .title_scenes import titles_busy
+        if self.doc._gesture is not None or titles_busy(self):
             self.auto_timer.start(1400)
             return
         if not self.doc.dirty:
@@ -960,6 +967,7 @@ class EditorOperations:
         self.header.status.refresh()
 
     def may_close(self):
+        self.doc.flush_text()
         self.doc.commit()
         if not self.doc.dirty:
             self.host.forget_recovery(self.source)

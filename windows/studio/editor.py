@@ -171,6 +171,7 @@ class Editor(Workspace,EditorOperations, QMainWindow):
         from .background import BackgroundExport
         self.background_export=BackgroundExport(self, self.header.options.check_progress)
         self.doc.changed = self.document_changed
+        self.doc.flush_text = self._commit_text
         self.doc.lock_notice = self.notify
         self.apply_settings()
         self.library.restore_page()
@@ -184,6 +185,8 @@ class Editor(Workspace,EditorOperations, QMainWindow):
         self.cache_timer.start(450)
         self.monitor.defer_preview = False
         QTimer.singleShot(0, self.monitor, self.monitor.request)
+        from .title_scenes import refresh_spans
+        refresh_spans(self)
 
     def _toolbar(self, lower):
         self.bar = panel()
@@ -313,7 +316,7 @@ class Editor(Workspace,EditorOperations, QMainWindow):
         self.timeline.context.connect(self.context_menu)
         self.timeline.dropPath.connect(self.add_media)
         self.timeline.dropSpan.connect(self.add_media)
-        self.timeline.dropTitle.connect(lambda spec,at:self.add_effect("text", start=at,**spec))
+        self.timeline.dropTitle.connect(self.drop_title)
         self.timeline.dropMovement.connect(lambda mode, at: self.inspector.place_movement(mode, at))
         self.timeline.createMovement.connect(lambda mode, at, end: self.inspector.place_movement(mode, at, end))
         self.timeline.doubleClicked.connect(self.open_item)
@@ -509,6 +512,16 @@ class Editor(Workspace,EditorOperations, QMainWindow):
         if hasattr(self,"motion_editor"):
             self.motion_editor.sync()
 
+    def _commit_text(self):
+        field = self.focusWidget()
+        if not isinstance(field, QLineEdit) or field.isReadOnly():
+            return
+        from .committing_text import CommittingTextField
+        from .title_inspector import NameField
+        if isinstance(field, (CommittingTextField, NameField)):
+            # Both controls clear their pending state before entering doc.edit.
+            field.commit()
+
     def document_changed(self, name):
         if self.is_closed:
             return
@@ -524,6 +537,8 @@ class Editor(Workspace,EditorOperations, QMainWindow):
             cancel(self)
         if self.doc._gesture is not None:
             return
+        from .title_scenes import refresh_spans
+        refresh_spans(self)
         from .sticker_creation import remember_image
         remember_image(self.doc, self.settings, name)
         if not self._timeline_height:
@@ -553,6 +568,15 @@ class Editor(Workspace,EditorOperations, QMainWindow):
         self.sync()
         self.monitor.selection_changed()
 
+    def drop_title(self, spec, at):
+        if spec.get("stickerID"):
+            from .ink_library import add_sticker
+            return add_sticker(self, spec["stickerID"], at, layer=spec.get("layer"))
+        if "title_scene_id" in spec or "title_template" in spec:
+            from .title_scenes import drop_title
+            return drop_title(self,spec,at)
+        return self.add_effect("text", start=at, **spec)
+
     def open_item(self, e):
         if not e:
             return
@@ -562,6 +586,9 @@ class Editor(Workspace,EditorOperations, QMainWindow):
         self.timeline.ensure_visible()
         self.inspector_visible(True)
         self.changed_selection()
+        if e.get("title_scene_id"):
+            from .title_workshop import edit_title
+            return edit_title(self,e)
         if e.get("type") == "subtitle":
             self.switch("captions")
             self.library.sync_cues()
@@ -716,15 +743,22 @@ class Editor(Workspace,EditorOperations, QMainWindow):
             ev.accept()
             return
         focus = self.focusWidget()
+        key = QKeySequence(ev.keyCombination()).toString()
+        cmd = self._shortcuts.get(key)
         if isinstance(focus, (QLineEdit, QPlainTextEdit, QTextEdit, QAbstractSpinBox, QComboBox)):
+            if (isinstance(focus, QLineEdit) and self.inspector.isAncestorOf(focus)
+                    and ev.modifiers() & Qt.KeyboardModifier.ControlModifier
+                    and cmd in ("save", "save_as", "export", "export_selected")):
+                if not ev.isAutoRepeat():
+                    self.invoke(cmd)
+                ev.accept()
+                return
             if ev.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return) and not isinstance(
                 focus, (QPlainTextEdit, QTextEdit)
             ):
                 self.setFocus()
                 return
             return super().keyPressEvent(ev)
-        key = QKeySequence(ev.keyCombination()).toString()
-        cmd = self._shortcuts.get(key)
         if not cmd and ev.modifiers() & Qt.KeyboardModifier.KeypadModifier:
             # NumPad +/- and Delete use the main keyboard bindings unless
             # the user has explicitly assigned the keypad combination.
@@ -749,10 +783,18 @@ class Editor(Workspace,EditorOperations, QMainWindow):
         super().keyPressEvent(ev)
 
     def dragEnterEvent(self, ev):
-        if ev.mimeData().hasUrls():
+        from .title_library import TitleTile,TITLE_MIME
+        if ev.mimeData().hasUrls() or ev.mimeData().hasFormat(TITLE_MIME) and isinstance(ev.source(),TitleTile):
             ev.acceptProposedAction()
 
     def dropEvent(self, ev):
+        from .title_library import TitleTile,TITLE_MIME
+        if ev.mimeData().hasFormat(TITLE_MIME) and isinstance(ev.source(),TitleTile):
+            canvas=self.monitor.canvas
+            if canvas.rect().contains(canvas.mapFrom(self,ev.position().toPoint())):
+                self.drop_title(ev.source().spec(),self.doc.position)
+                ev.acceptProposedAction()
+            return
         for url in ev.mimeData().urls():
             if url.isLocalFile():
                 self.add_media(url.toLocalFile(), self.doc.position, "")
@@ -798,11 +840,16 @@ class Editor(Workspace,EditorOperations, QMainWindow):
             self.auto_timer.stop()
             self.cache_timer.stop()
             self.is_closed = True
+            for job in [*getattr(self,"_title_inserts",()), *getattr(self, "_title_edits", {}).values(),
+                        getattr(self,"_title_refresh",None)]:
+                if job:
+                    job.cancel()
             self.tour.close()
             for job in (self._ai_job, self._preparing, self._cache_task, self._mcp_job):
                 if job:
                     job.cancel()
             self.doc.changed = lambda *a: None
+            self.doc.flush_text = lambda: None
             self.doc.lock_notice = None
             self.background_export.close()
             self.motion_editor.close()

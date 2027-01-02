@@ -29,9 +29,9 @@ from studio.document import Document, clamp
 from studio.editor import Editor
 from studio.theme import configure, ink, font, tr
 
-VERSION = "0.4.4"
-BUILD_NUMBER = "29"
-UPSTREAM = "81b45fb3f5818812ffa73ea0c754b34aabda4469"
+VERSION = "0.4.5"
+BUILD_NUMBER = "30"
+UPSTREAM = "648c2d704bb6df415c0b659544695da46e3e5189"
 
 
 def resources_dir():

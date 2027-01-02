@@ -208,6 +208,7 @@ class MotionEditor(QObject):
     def active(self, item):
         return (
             item is not None
+            and not item.get("title_scene_id")
             and self.canvas.crop is None
             and not self.canvas.skimming
             and not self.canvas.playing
@@ -434,6 +435,17 @@ class MotionEditor(QObject):
         }
         if not values and edits == self.edits():
             return False
+        if item.get("title_scene_id") and values and edits == self.edits():
+            # Commit the authored change now. Only the generated movie is
+            # asynchronous, and can be superseded by the next text edit.
+            from .title_design import label_for
+            with self.doc.edit(name):
+                item["properties"] = (item.get("properties") or {}) | values
+                item["_title_pending"] = "edit"
+                item["html_name"] = label_for(item)
+                if "type" not in item:
+                    item["inserted_name"] = item["html_name"]
+            return True
         resources, cache = self.editor.resources, self.editor.cache_dir
         spec = video_spec(self.doc.data, item)
         t = frame_time(self.doc.data, item, self.doc.position)
@@ -460,6 +472,11 @@ class MotionEditor(QObject):
             if current != original or self.doc.locked(current):
                 return False
             updated, rows = output
+            if updated.get("title_scene_id"):
+                from .title_design import label_for
+                updated["html_name"]=label_for(updated)
+                if "type" not in updated:
+                    updated["inserted_name"]=updated["html_name"]
             request = _key(updated, self.doc.data, self.doc.position)
             if rows and request[4] == t:
                 self._remember(request, rows)
@@ -556,7 +573,11 @@ class MotionEditor(QObject):
         self.sync()
         if self.item() is inspector.item:
             self._header(inspector)
-            _Inspector(self, inspector).elements()
+            pane=_Inspector(self,inspector)
+            if inspector.item.get("title_scene_id"):
+                pane.title_scene()
+            else:
+                pane.elements()
             inspector.end_section()
 
     def _clear_floating(self):
@@ -1438,15 +1459,19 @@ class _Inspector:
         self.form.setSpacing(16)
         margins = self.form.contentsMargins()
         self.form.setContentsMargins(margins.left(),margins.top(),margins.right(),margins.bottom()+6)
-        visual = item.get("html_name") or Path(item["html_path"]).name
-        filename = label("", "small")
-        filename.setText(
-            QFontMetrics(font(11)).elidedText(
-                str(visual), Qt.TextElideMode.ElideMiddle, 188
+        if item.get("title_scene_id"):
+            panel.title.setText(tr("标题"))
+            self.title_scene()
+        else:
+            visual = item.get("html_name") or Path(item["html_path"]).name
+            filename = label("", "small")
+            filename.setText(
+                QFontMetrics(font(11)).elidedText(
+                    str(visual), Qt.TextElideMode.ElideMiddle, 188
+                )
             )
-        )
-        filename.setContentsMargins(0,13,0,0)
-        self.form.addWidget(filename)
+            filename.setContentsMargins(0,13,0,0)
+            self.form.addWidget(filename)
         panel.section("布局", "layout")
         def move(x,y):
             if owner.item() is item and not owner.doc.locked(item):
@@ -1469,15 +1494,100 @@ class _Inspector:
         panel.section("外观", "halfCircle")
         self.form.setContentsMargins(0,0,0,1)
         panel.slider("不透明度", "opacity", 0, 100, 1.0, "%", 100.0)
-        if item.get("soundtrack"):
+        if item.get("soundtrack") and not item.get("title_scene_id"):
             panel.section("声音", "speaker")
             panel.slider("音量", "volume", 0, 100, 1.0, "%", 100.0)
-        self.elements()
+        if not item.get("title_scene_id"):
+            self.elements()
         panel.end_section()
         from .button_surfaces import install
-        remove=button("删除动效",lambda:panel.action.emit("delete"),"trash","danger",15)
+        remove=button("删除标题" if item.get("title_scene_id") else "删除动效",
+                      lambda:panel.action.emit("delete"),"trash","danger",15)
         remove.setFixedHeight(30)
         self.form.addWidget(install(remove,"destructive"))
+
+    def title_scene(self):
+        from . import title_design as art
+
+        def style():
+            from .title_workshop import edit_title
+            edit_title(owner.editor, item, False)
+
+        def save():
+            from .title_workshop import capture_title
+            capture_title(owner.editor, [item])
+
+        panel,item,owner=self.panel,self.item,self.owner
+        values=item.get("properties") or {}
+        if item.get("_title_pending") is True:
+            owner.editor.monitor.preview.warm_title(item)
+        spec=art.SCENES.get(item["title_scene_id"],{})
+        panel.section("标题文字","text",values.get("dogscTitleName") or tr(spec.get("name","自定义标题")))
+        self.form.setSpacing(8)
+        fields=list(spec.get("fields",()))
+        try:
+            source=art.bounded(item["html_path"],art.MAX_SIZE).decode("utf8")
+            design=art.read_design(source,item["title_scene_id"])
+            for i,layer in enumerate(a for a in design["layers"] if a["kind"]=="text"):
+                fields.append(dict(name="title-"+layer["id"].upper(),label=tr("文字")+" "+str(i+1),
+                                   limit=160,sample=layer["text"],multiline=True))
+        except (TypeError,KeyError,ValueError,OSError):
+            pass
+        for field in fields:
+            name=field["name"]
+            def change(v,f=field):
+                return owner.revise("修改标题文字",values={f["name"]:art.normalized(f,v)})
+            self._text(tr(field.get("label",name)),str(values.get(name,field["sample"])),name,change)
+            self.inputs[name].setMaxLength(field["limit"])
+            def prepare(_text, control=self.inputs[name]):
+                if not getattr(control, "_warm", False):
+                    control._warm = True
+                    owner.editor.monitor.preview.warm_title(item)
+            self.inputs[name].textEdited.connect(prepare)
+            self.inputs[name].setProperty("accessibilityIdentifier","editor.titleScene.field."+name)
+        actions=row(gap=8)
+        for key,title,mark,fn in (
+                ("title_style","编辑样式","sliders",style),
+                ("title_save","存为模板","folderAdd",save)):
+            control=button(title,fn,mark,role="secondary")
+            control.setFixedHeight(30)
+            actions.addWidget(control,1)
+            self.inputs[key]=control
+        self.form.addLayout(actions)
+        bed=item.get("soundtrack")
+        main=not item.get("type")
+        if main and item.get("audio_group"):
+            panel.end_section()
+            panel.form.addWidget(label("声音已分离到音频轨", "muted"))
+            return
+        if not bed:
+            return
+        cue=Path(bed["path"]).stem
+        panel.section("音效","speaker",tr(art.SCENES.get(cue,{}).get("sound","我的音效")))
+        target,mute=(item["style"],"system_muted") if main else (bed,"muted")
+        def toggle(enabled):
+            if owner.item() is item and not owner.doc.locked(item):
+                with owner.doc.edit("切换标题音效"):
+                    target[mute]=not enabled
+                volume_row.setVisible(enabled)
+                panel.adjust_form()
+        def volume(v):
+            if owner.item() is item and not owner.doc.locked(item):
+                with owner.doc.edit("调整标题音量",("title.volume",item["id"])):
+                    bed["volume"]=v
+        enabled=not target.get(mute)
+        toggle_btn=panel.check("播放音效","title_sound",value=enabled,fn=toggle)
+        toggle_btn.setProperty("accessibilityIdentifier","editor.titleScene.sound")
+        # Keep the switch, draft text, focus and scroll position mounted.
+        volume_row = QWidget()
+        outer = panel.form
+        outer.addWidget(volume_row)
+        panel.form = col(volume_row)
+        try:
+            panel.slider("音量","title_volume",0,100,1.,"%",100.,value=bed.get("volume",1.),fn=volume)
+        finally:
+            panel.form = outer
+        volume_row.setVisible(enabled)
 
     def elements(self):
         panel, item, owner = self.panel, self.item, self.owner

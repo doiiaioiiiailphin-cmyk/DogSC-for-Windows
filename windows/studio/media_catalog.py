@@ -32,10 +32,18 @@ def clip_name(data, item):
     kind = item["type"]
     if kind == "text":
         return item.get("text", "")
+    if kind == "image" and item.get("design"):
+        design = item["design"]
+        if design.get("motion") and design.get("symbol","").startswith("ink."):
+            from engine.ink import annotation_title
+            return annotation_title(design, tr)
     if kind in ("blur", "spotlight"):
         return tr("柔化" if kind == "blur" else "突出")
     path = item.get("path") or ""
     if kind == "motion":
+        if item.get("title_scene_id"):
+            from .title_design import label_for
+            return label_for(item)
         source = item.get("html_path") or path
         label = data.get("asset_info", {}).get(source, {}).get("name")
         for name in (label, item.get("html_name"), item.get("name"), Path(source).name):

@@ -7,6 +7,7 @@ import re
 
 from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import QLineEdit
+from shiboken6 import isValid
 
 from .measured_text import measured_line
 from .theme import ink, tr
@@ -147,6 +148,11 @@ class MixedReadout(QObject):
             return True
         return False
 
+    def _refresh_visible(self):
+        # A pending Show/FocusOut can outlive the page that queued it.
+        if isValid(self.edit) and self.edit.isVisible() and isValid(self.bar):
+            self.refresh()
+
     def eventFilter(self, obj, event):
         kind = event.type()
         if obj is self.draft:
@@ -175,7 +181,7 @@ class MixedReadout(QObject):
             if kind == QEvent.Type.Hide:
                 self._finish(cancel=True)
             elif kind in (QEvent.Type.Show, QEvent.Type.FocusOut):
-                QTimer.singleShot(0, self, self.refresh)
+                QTimer.singleShot(0, self, self._refresh_visible)
         return False
 
 

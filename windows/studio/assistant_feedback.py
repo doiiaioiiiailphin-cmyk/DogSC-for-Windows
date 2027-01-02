@@ -9,18 +9,36 @@ import time
 from uuid import uuid4
 
 from PySide6.QtCore import QObject, QRectF, Qt, QTimer
+from PySide6.QtGui import QFont, QFontMetricsF
 from PySide6.QtWidgets import QWidget
 
 from engine.native_agent import AgentTimeline
 from ui_motion import reduced
 from .agent_layers import render
 from .document import finish, track
-from .theme import ink, tr
+from .theme import font, ink, tr
 
 
 @lru_cache(maxsize=1)
 def metrics():
     return json.loads(Path(__file__).with_name("agent_metrics.json").read_bytes())
+
+
+def _sizes(table):
+    sizes = table["sizes"]
+    if ink.language != "en":
+        return sizes
+    # The earlier AppKit survey predates these three English tags. Measure
+    # the rendered face at its actual 2x backing scale until a survey exists.
+    face = font(21, bold=True, mono=True)
+    face.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    face.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+    fm = QFontMetricsF(face)
+    values = sizes.copy()
+    for name in ("已添加标记", "查看鼠标轨迹", "预览动效"):
+        text = "AI · " + tr(name)
+        values.setdefault("@"+text, [fm.horizontalAdvance(text)/2., 13.])
+    return values
 
 
 def selection(item):
@@ -126,7 +144,7 @@ class Feedback(QObject):
         if not self._state or state[-1]!=self._state[-1]:
             table = metrics()
             event["labels"] = {k: tr(k) for k in table["keys"]}
-            event["sizes"] = table["sizes"]
+            event["sizes"] = _sizes(table)
         if self._state != state or "work" in event:
             geometry = view(t)
             if geometry is None:
@@ -200,10 +218,11 @@ def feedback(editor):
 CAPTION = {"subtitles.set", "subtitles.updateText", "subtitles.alignToSpeech", "subtitles.fromWords"}
 CLIPS = {"timeline.inspect", "timeline.remove", "html.update", "timeline.update"}
 ADD = {"timeline.addAudio", "timeline.addVideo", "timeline.addSticker", "timeline.insertBlack",
-       "html.create", "sound.create", "zoom.add", "motion3d.add", "highlight.add"}
-LISTEN = {"audio.transcribe", "audio.analyzeEdits", "audio.prepare"}
+       "html.create", "title.place", "sound.create", "zoom.add", "motion3d.add", "highlight.add"}
+LISTEN = {"audio.transcribe", "audio.analyzeEdits", "audio.prepare", "audio.export"}
 CHECK = {"canvas.review", "canvas.snapshot", "audio.previewCuts"}
-WORK = CAPTION | CLIPS | ADD | LISTEN | CHECK | {"timeline.cut"}
+WORK = CAPTION | CLIPS | ADD | LISTEN | CHECK | {
+    "timeline.cut", "subtitles.get", "marker.add", "pointer.events", "html.preview"}
 
 
 def _range(value):
@@ -263,8 +282,11 @@ def _metadata(method, params, result):
         inputs = dict.fromkeys(params, True)
     if method=="media.import" and isinstance(params.get("paths"), list):
         inputs["paths"] = [v for v in params["paths"][:3] if isinstance(v,str)]
-    values = {k:result[k] for k in ("added","reused","unchanged","duration","start","time","count","available")
+    values = {k:result[k] for k in ("added","reused","analysisReused","alreadyPlaced","unchanged",
+                                    "duration","start","time","count","available")
               if isinstance(result.get(k),(int,float))}
+    if method.startswith("video.export") and isinstance(result.get("state"), str):
+        values["state"] = result["state"]
     if method=="canvas.snapshot":
         values["time"] = result.get("requestedTime",values.get("time",params.get("time",0)))
     if "frames" in result:
@@ -293,6 +315,7 @@ class Activity:
         self.known = set()
         self.last = {}
         self.finished = False
+        self.processed = 0
         self.record = dict(turn=turn, call=self.call, method=method, duration=self.input_duration,
                            revision=self.doc.revision)
         self.survey = method=="timeline.get" or (method=="timeline.inspect" and
@@ -304,10 +327,12 @@ class Activity:
             self.before = _clips(self.doc, self.ids)
         if method in ADD or method in CAPTION:
             self.known = {e["id"] for e in self.doc.items(auxiliary=True)}
-        if method=="canvas.review" and isinstance(params.get("times"),list):
-            self.resolve([[v,v] for v in params["times"]])
-        elif method=="canvas.snapshot":
+        if method=="canvas.snapshot":
             self.resolve([[params.get("time",0)]*2])
+        elif method=="pointer.events":
+            self.resolve([[params.get("from", 0.), params.get("to", self.input_duration)]])
+        elif method=="subtitles.get":
+            self.resolve([e for e in self.doc.data["effects"] if e.get("type")=="subtitle"])
         elif method in LISTEN:
             start = params.get("start", 0)
             self.resolve([[start, params.get("end", self.input_duration)]])
@@ -323,6 +348,36 @@ class Activity:
             elif method in {"subtitles.alignToSpeech", "subtitles.updateText"}:
                 self.resolve([e for e in self.doc.data["effects"] if e.get("type")=="subtitle"
                               and (not self.ids or e["id"] in self.ids)])
+
+    def progress(self, fraction):
+        if self.finished or self.method not in ("canvas.review", "html.preview"):
+            return
+        times = self.params.get("times", [0.])
+        if not isinstance(times, list) or not 0. < fraction <= 1.:
+            return
+        total = round(len(times) * fraction)
+        while self.processed < total:
+            stamp = times[self.processed]
+            self.processed += 1
+            if not isinstance(stamp, (int, float)) or not math.isfinite(stamp) or stamp < 0:
+                continue
+            if self.method == "canvas.review":
+                if stamp < self.input_duration:
+                    self.spans = sorted(self.spans + [[stamp, stamp]])
+                    self._send("resolved", reviewedTime=stamp)
+            else:
+                matches = []
+                for item in self.doc.items():
+                    if not item.get("html_path") or item["html_path"] != self.params.get("path"):
+                        continue
+                    speed = item.get("speed", 1.)
+                    if speed <= 0:
+                        continue
+                    offset = (stamp - item.get("in", 0.)) / speed
+                    if 0 <= offset < item["duration"]:
+                        matches.append((item["start"] + offset, selection(item)))
+                matches.sort(key=lambda pair:pair[0])
+                self.resolve([[t,t] for t,_ in matches], [target for _,target in matches])
 
     def _send(self, phase, metadata=None, **extra):
         if self.host.timeline.doc is not self.doc or self.input_duration<=0:
@@ -345,7 +400,7 @@ class Activity:
         if self.host.timeline.doc is not self.doc:
             return
         method = self.method
-        result = response or {}
+        result = response if isinstance(response, dict) else {}
         if result.get("applied") is False:
             phase = "cancelled"
         meta = _metadata(method,self.params,result) if phase=="succeeded" and response is not None else None
@@ -364,6 +419,10 @@ class Activity:
                 self.resolve(result.get("ranges", ()))
             elif method=="canvas.review" and result.get("frames"):
                 self.resolve([[f.get("requestedTime", f.get("time"))]*2 for f in result["frames"]])
+            elif method=="marker.add" and result.get("added") and result.get("marker"):
+                spans = _valid([result["marker"]], self.input_duration)
+                if spans:
+                    self.spans = extra["commit"] = spans
             elif method=="audio.transcribe" and result.get("page"):
                 page = result["page"]
                 if isinstance(page,dict):

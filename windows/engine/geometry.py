@@ -114,9 +114,13 @@ class Source:
     rotation: int
     mirror: bool
     cover: QRectF
+    correction: tuple = ()
 
     def map(self, x, y):
         x, y = (x - self.x) / self.w, (y - self.y) / self.h
+        if self.correction:
+            from .media_rotation import project
+            x, y = project(self.correction, x, y)
         if self.rotation == 90:
             x, y = 1 - y, x
         elif self.rotation == 180:
@@ -143,6 +147,12 @@ class Layout:
         w, h = clamp(w, 1 / sw, 1 - x), clamp(h, 1 / sh, 1 - y)
         rotation = round(float(style["rotation"]) / 90) * 90 % 360
         media_w, media_h = sw * w, sh * h
+        correction = ()
+        if clip.get("media_rotation"):
+            from formats.rotation import evaluate
+            correction = evaluate(clip["media_rotation"], media_w/media_h)[2:]
+            if correction[1]:
+                media_w, media_h = media_h, media_w
         if rotation % 180:
             media_w, media_h = media_h, media_w
         if style.get("_card_aspect"):
@@ -155,7 +165,7 @@ class Layout:
         crop, destination = fit_box(media_w, media_h, tw, th, mode=mode)
         cover = QRectF(crop.x() / media_w, crop.y() / media_h,
                        crop.width() / media_w, crop.height() / media_h)
-        source = Source(x, y, w, h, rotation, style["mirror"], cover)
+        source = Source(x, y, w, h, rotation, style["mirror"], cover, correction)
         scale = clamp(style["scale"], .05, 8)
         dw, dh = destination.width() * scale, destination.height() * scale
         border = min(width, height) / 1080 * clamp(style["border"], 0, 60) * scale
@@ -166,7 +176,7 @@ class Layout:
             native=style["_scene"]
             base=QRectF(*native[:4])
             left,top=base.x(),base.y()
-            source=Source(*native[20:24],rotation,style["mirror"],cover)
+            source=Source(*native[20:24],rotation,style["mirror"],cover,correction)
         full = (style["frame"] == "none" and left <= 1e-6 and top <= 1e-6
                 and base.right() >= width - 1e-6 and base.bottom() >= height - 1e-6)
         return cls(width, height, source, base, full)

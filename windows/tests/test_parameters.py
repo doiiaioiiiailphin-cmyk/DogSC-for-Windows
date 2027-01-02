@@ -78,6 +78,48 @@ class InspectorParameters(unittest.TestCase):
         self.process()
         self.assertEqual((field.text(), field.width()), ("2.11×", 52))
 
+    def test_readout_follows_replaced_spacer_during_layout_rebuild(self):
+        from shiboken6 import delete
+
+        self.choose(cases(self.doc)["sticker"][:1])
+        field = self.readout("opacity")
+        row = field.row
+        gap = row.indexOf(field) - 1
+        self.assertIsNotNone(row.itemAt(gap).spacerItem())
+        # The layout can release its items before deleteLater runs on the
+        # editor. Both a late readout refresh and a value update must be safe.
+        delete(row.takeAt(gap))
+        field.readout.refresh()
+        field.fit_number("1%")
+        row.insertSpacing(gap, 23)
+        field.readout.refresh()
+        self.assertEqual(row.itemAt(gap).sizeHint().width() + field.width(), 52)
+        self.assertFalse(self.doc.dirty)
+
+    def test_hidden_readout_drops_queued_refresh_and_refreshes_when_shown(self):
+        self.choose(cases(self.doc)["sticker"][:1])
+        field = self.readout("opacity")
+        callbacks = []
+        refresh = field.readout.refresh
+
+        def record():
+            callbacks.append(field.isVisible())
+            refresh()
+
+        field.readout.refresh = record
+        field.hide()
+        field.show()
+        field.setFocus()
+        field.clearFocus()
+        field.hide()
+        self.process()
+        self.assertEqual(callbacks, [])
+        field.show()
+        self.process()
+        self.assertTrue(callbacks)
+        self.assertTrue(all(callbacks))
+        self.assertFalse(self.doc.dirty)
+
     def test_parameter_titles_shrink_chinese_and_english_before_elision(self):
         self.addCleanup(setattr, ink, "language", ink.language)
         ink.language = "zh"

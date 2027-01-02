@@ -72,26 +72,34 @@ def compile_metrics(run):
     sources = [(SWIFT/f).read_text("utf-8") for f in
                ("Editor/Timeline/AgentTimelineInk.swift", "Agent/AgentTimelineWork.swift")]
     keys = list(dict.fromkeys(re.findall(r'appLocalized\("([^"]+)"\)', "\n".join(sources))))
-    assert len(keys)==23
-    catalog = (SWIFT.parent/"DogSCAgentProtocol/AgentToolCatalog.swift").read_text("utf-8")
+    assert len(keys)==26
+    # At this size the original CJK advances are uniform. Reuse the measured
+    # advance of the same number of Han characters, including the AI prefix.
+    for text, measured in (("已添加标记","已添加贴图"),("查看鼠标轨迹","核对字幕时间"),("预览动效","查看画面")):
+        sizes["@AI · "+text] = sizes["@AI · "+measured]
+    directory = SWIFT.parent/"DogSCAgentProtocol"
+    catalog = (directory/"AgentToolCatalog.swift").read_text("utf-8").split("public static let applicationTools:")[0]
+    catalog += (directory/"AgentTitleCatalog.swift").read_text("utf-8")
     methods = dict(re.findall(r'name: "(\w+)",\s*method: "([\w.]+)"',catalog))
     assert set(methods)=={item["name"] for item in load(ROOT/"studio/catalog.json")}
-    chat = (SWIFT/"Agent/AgentChat.swift").read_text("utf-8").splitlines()
+    chat = (SWIFT/"Agent/AgentChat.swift").read_text("utf-8").split("let name = (Self.toolNames[raw]", 1)[1]
+    chat = chat.split("nonisolated private static let toolNames", 1)[0]
     titles = {}
-    for names, title in re.findall(r'case (.+?): return appLocalized\("([^"]+)"\)',"\n".join(chat[1352:1386])):
+    for names, title in re.findall(r'case (.+?): return appLocalized\("([^"]+)"\)',chat):
         for name in re.findall(r'"([\w.]+)"',names):
             titles[name]=title
     tools = {name:[method,titles.get(name)] for name,method in methods.items()}
-    assert len(tools)==39
-    report = (SWIFT/"Agent/AgentBridgeServer.swift").read_text("utf-8").splitlines()
-    unsuccessful = "\n".join(report[2055:2066])
+    assert len(tools)==47
+    report = (SWIFT/"Agent/AgentBridgeServer.swift").read_text("utf-8")
+    unsuccessful = report.split("let title = switch method {", 1)[1].split("}", 1)[0]
     failures = {}
     for names,title in re.findall(r'case (.+?): appLocalized\("([^"]+)"\)',unsuccessful):
         for method in re.findall(r'"([\w.]+)"',names):
             failures[method] = title
     failures["*"] = re.search(r'default: appLocalized\("([^"]+)"\)',unsuccessful)[1]
     assert len(failures)==13 and set(failures)-{"*"} <= set(methods.values())
-    keys += re.findall(r'appLocalized\("([^"]+)"\)', "\n".join(report[682:730]))
+    summaries = report.split("private func report(", 1)[1].split("guard let summary else", 1)[0]
+    keys += [text for text in re.findall(r'"([^"\n]*)"', summaries) if re.search(r'[一-龥]', text)]
     data = dict(version=1, runs=[run, NUMERIC, PULSE], keys=keys, sizes=sizes, hz=480, pulse=pulse, tools=tools, failures=failures,
                 sha256={f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in files})
     TARGET.write_text(json.dumps(data,ensure_ascii=False,sort_keys=True,separators=(",",":"))+"\n",

@@ -204,6 +204,10 @@ def _shadow(painter, outline, fx, unit, glyphs=None):
 
 
 def _visual(canvas, renderer, fx, t, zooms=(), *, measure=False):
+    if fx.get("type") == "image" and fx.get("design"):
+        from . import ink
+        if ink.is_ink(fx):
+            return ink.draw(canvas, renderer, fx, t, measure=measure)
     animation, progress, alpha = visual_transition(fx, t)
     if alpha <= 0:
         return
@@ -224,9 +228,16 @@ def _visual(canvas, renderer, fx, t, zooms=(), *, measure=False):
         frame = cached(renderer._text, ("card", *fields), lambda: artwork(*fields))
     elif measure:
         frame = QSize(*_dimensions(path))
+    elif fx.get("type") == "motion" and fx.get("id") in getattr(renderer, "project", {}).get("_title_frames", {}):
+        frame = renderer.project["_title_frames"][fx["id"]]
     else:
         frame = renderer.media.frame(path, source_time(fx, t), slot=fx.get("id", "visual"),
                                      loop=bool(fx.get("loop")), limit=limit)
+    if fx.get("media_rotation"):
+        from .media_rotation import orient, evaluate
+        correction = evaluate(fx["media_rotation"], frame.width()*w/max(.001,frame.height()*h))[2:]
+        frame = orient(frame, (x,y,w,h), correction)
+        x, y, w, h = 0., 0., 1., 1.
     if fx.get("mirror"):
         if not measure:
             frame = frame.flipped(Qt.Orientation.Horizontal)

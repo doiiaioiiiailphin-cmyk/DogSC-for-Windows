@@ -371,6 +371,68 @@ class PreparationTests(unittest.TestCase):
         export_video(self.project,self.root/"foreground.mp4",**self.options,cache_progress=reuse.append)
         self.assertAlmostEqual(reuse[-1],16/82)
 
+    def test_foreground_export_closes_inflight_prefix_and_reuses_exact_frames(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        old = caching._encode_block
+        job = self.controller._job = bg._Task()
+        ready = Event()
+        def handoff(temp, renderer, profile, part, progress, cancel):
+            def after_frame(n):
+                pending = progress(n)
+                if n == 5:
+                    ready.set()
+                    self.assertTrue(job.checkpoint.wait(5))
+                    return True
+                return pending
+            return old(temp, renderer, profile, part, after_frame, cancel)
+        with patch.object(caching, "_encode_block", side_effect=handoff), ThreadPoolExecutor(1) as pool:
+            task = self.controller._future = pool.submit(bg._prepare, job, self.project, self.options)
+            self.assertTrue(ready.wait(5))
+            finish = self.controller.take_open_section()
+            self.controller.pause()
+            self.assertIsNotNone(finish)
+            finish(None)
+            with self.assertRaises(ExportCancelled):
+                task.result()
+        self.assertEqual(bg.coverage_ranges(self.project, self.options), ([(0., 5/8)], False))
+        reuse = []
+        export_video(self.project, self.root/"handoff.mp4", **self.options, cache_progress=reuse.append)
+        self.assertAlmostEqual(reuse[-1], 5/82)
+        self.assertEqual(bg.coverage(self.project, self.options), 1.)
+        with av.open(str(self.root/"handoff.mp4")) as media:
+            self.assertEqual(len(list(media.decode(video=0))), 82)
+
+    def test_picture_fingerprint_ignores_neutral_clock_edits_but_not_rotation(self):
+        p, clip = self.project, self.project["clips"][0]
+        profile = bg._profile(p, self.options)
+        cache = bg.Cache(p)
+        clip["sync"] = {"camera":{"sourceEndTime":10.25}}
+        def keys():
+            return (cache.path(p, profile, profile.block(0)), bg._movie(p, profile))
+        original = keys()
+        clip["sync"]["camera"].update(syncAnchorsRelativeToClock=True, syncAnchors=[dict(sourceTime=2., offset=0.)])
+        self.assertEqual(keys(), original)
+        self.assertEqual(len(clip["sync"]["camera"]["syncAnchors"]), 1)
+        clip["media_rotation"] = 90.
+        self.assertTrue(all(a != b for a,b in zip(keys(), original)))
+
+    def test_partial_beauty_defers_only_camera_frames_and_tail(self):
+        p = self.project
+        first = p["clips"][0]
+        second = deepcopy(first)
+        first.update(duration=3., camera=first["path"])
+        first["style"] = dict(camera_visible=True, camera_beauty=.5)
+        second.update(id="next", start=3., duration=7.25, camera=first["path"], **{"in":3.})
+        p["clips"].append(second)
+        profile = bg._profile(p, self.options)
+        self.assertEqual(bg.beauty_sections(p, profile), [(0,27)])
+        job = bg._Task()
+        with self.assertRaises(bg._Partial):
+            bg._prepare(job, p, self.options)
+        self.assertAlmostEqual(job.committed, 55/82)
+        self.assertEqual(bg.coverage_ranges(p, self.options), ([(27/8, 10.25)], False))
+
     def test_no_background_when_quota_exhausted(self):
         self.project["_cache"]["limit_gb"]=1e-8
         self.controller.refresh()

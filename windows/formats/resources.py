@@ -109,6 +109,19 @@ class Resources:
         name = "assets/motion-image-" + hashlib.sha256(data).hexdigest() + "." + fmt
         return self._create(name, lambda path: path.write_bytes(data))
 
+    def ink(self, effect):
+        # StickerDesign.artworkPath(width:). Motion timing and the cursor
+        # approach do not affect the still shared with earlier readers.
+        from engine.ink import thumbnail
+        d, width = effect["design"], effect["w"]
+        m = d["motion"]
+        parts = [width, m["height"], m["stroke"], m["radius"], m["bend"], m["head"]]
+        geometry = "|".join(str(float(v)) for v in parts)
+        key = "|".join(("ink1", d["symbol"], m["style"], rgb(d["ink"]).upper(),
+                        str(d.get("mirrored", False)).lower(), geometry, d.get("text") or ""))
+        name = "assets/mark-" + hashlib.sha256(key.encode("utf8")).hexdigest() + ".png"
+        return self._create(name, lambda path: _image(path, thumbnail(d, width, 960)))
+
     def title(self, effect):
         # Keep the same identity as EditorTitleArtwork.path(for:), so edits on
         # macOS can replace the reference without invalidating older documents.

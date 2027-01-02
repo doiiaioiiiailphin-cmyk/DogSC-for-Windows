@@ -159,7 +159,7 @@ def paste(doc, payload, at, *, duplicate=False, tolerance=0.):
     if payload["clips"] and payload["project"] != doc.data.get("id"):
         raise ValueError(tr("请在原项目内粘贴主轨道片段；跨项目请使用“导入录屏项目”。"))
     for item in payload["items"]:
-        if item.get("type") == "image" and not Path(item.get("path") or "").is_file():
+        if item.get("type") == "image" and not item.get("design") and not Path(item.get("path") or "").is_file():
             raise ValueError(tr("复制的贴图源文件已不可用，请重新复制该贴图。"))
     packet = Projection(doc.data)
     sources = {sid: row["duration"] for sid, row in packet.sources.items()}

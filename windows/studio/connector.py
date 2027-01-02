@@ -63,6 +63,7 @@ ASSETS = {
     "sound_download",
 }
 READ = {
+    "title_list", "title_read", "sticker_list", "video_export", "video_export_status", "video_export_cancel",
     "project_summary",
     "media_list",
     "timeline_get",
@@ -172,7 +173,7 @@ def _read(editor, doc, name, params):
     raise ValueError(name)
 
 
-def background(editor, fn):
+def background(editor, fn, progress=None):
     """Dispatch decoding to the same bounded worker pool used by the editor."""
     if editor._mcp_job:
         raise ValueError("操作进行中。")
@@ -183,7 +184,7 @@ def background(editor, fn):
         result.append((value, exc))
         loop.quit()
 
-    job = Job(fn, lambda v: done(v, None), lambda e: done(None, e))
+    job = Job(fn, lambda v: done(v, None), lambda e: done(None, e), progress)
     editor._mcp_job = job
     try:
         loop.exec()
@@ -198,12 +199,30 @@ def background(editor, fn):
         editor._mcp_job = None
 
 
-def call(editor, name, params, *, preparation=None, guard=None, cancelled=None, replacing=None):
+def call(editor, name, params, *, preparation=None, guard=None, cancelled=None, replacing=None, thread=None,
+         activity=None):
+    """Keep mutable assets stable while an export consumes its project snapshot."""
+    if name not in CATALOG or not isinstance(params, dict):
+        raise ValueError("未知工具或无效参数。")
+    writes = name not in READ
+    if writes and getattr(getattr(editor, "_export_dialog", None), "task", None):
+        raise ValueError("Video export in progress. Wait for completion before modifying the project or its assets.")
+    if name == "video_export" and getattr(editor, "_agent_writes", 0):
+        raise ValueError("The editor is busy. Wait for the current edit to finish.")
+    if writes:
+        editor._agent_writes = getattr(editor, "_agent_writes", 0) + 1
+    try:
+        return _call(editor, name, params, preparation=preparation, guard=guard, cancelled=cancelled,
+                     replacing=replacing, thread=thread, activity=activity)
+    finally:
+        if writes:
+            editor._agent_writes -= 1
+
+
+def _call(editor, name, params, *, preparation, guard, cancelled, replacing, thread, activity):
     from .assistant import confirm
     from .bridge_edit import edit
 
-    if name not in CATALOG or not isinstance(params, dict):
-        raise ValueError("未知工具或无效参数。")
     if editor.is_closed or editor._closing or editor._manual_save:
         raise RuntimeError("项目已关闭或正在保存。")
     doc = editor.doc
@@ -221,7 +240,7 @@ def call(editor, name, params, *, preparation=None, guard=None, cancelled=None, 
     def run(fn):
         def work(report, cancel):
             return fn(report, lambda: cancel() or (cancelled is not None and cancelled()))
-        value = background(editor, work)
+        value = background(editor, work, activity.progress if activity else None)
         current()
         return value
 
@@ -235,6 +254,20 @@ def call(editor, name, params, *, preparation=None, guard=None, cancelled=None, 
         if not confirm(editor, "应用剪辑", "MCP · " + name + "\n\n" + review, "应用"):
             return {"applied": False, "revision": start_revision}
         current()
+    if name=="sticker_list":
+        from .ink_library import sticker_list
+        return sticker_list(params.get("query"))
+    if name in ("title_list","title_read","title_create","title_place"):
+        from .title_scenes import title_command
+        result=title_command(editor,name,params)
+        if name=="title_place" and isinstance(result,dict):
+            result.update(applied=True,revision=revision(doc))
+        return result
+    if name in ("video_export","video_export_status","video_export_cancel"):
+        if name=="video_export" and params.get("revision") != start_revision:
+            raise ValueError("Use a fresh revision from timeline_get before exporting.")
+        from .agent_export import perform
+        return perform(editor, name, params, thread=thread, cancelled=cancelled)
     if name in READ - (SPEECH | VISUAL | {"template_read", "html_preview"}):
         return _read(editor, doc, name, params)
     copy = Document(deepcopy(doc.data))
@@ -252,11 +285,21 @@ def call(editor, name, params, *, preparation=None, guard=None, cancelled=None, 
         point = speech["words"][0]
         local = float(anchor.get("localTime", 0))
         params = params | dict(start=point.get("captionStart", point["s"]) - local)
+    if name == "audio_export":
+        from .bridge_review import export_audio
+        return export_audio(editor, project, params, thread, start_revision, run)
     if name in VISUAL:
         from .bridge_review import review
 
         return run(lambda p, c: review(project, name, params, cache, p, c))
-    if name in ASSETS or name in ("template_read", "html_preview"):
+    if name == "timeline_add_sticker" and "stickerID" in params:
+        from .ink_library import tool_sticker
+        spec=tool_sticker(copy, params)
+        item=copy.add_effect("image",spec["start"],spec["duration"],
+                             **{k:v for k,v in spec.items() if k not in ("type","start","duration")})
+        result=dict(id=item["id"],start=item["start"],end=item["start"]+item["duration"],
+                    stickerID=params["stickerID"])
+    elif name in ASSETS or name in ("template_read", "html_preview"):
         from .bridge_media import media_action
 
         result = run(lambda p, c: media_action(copy, name, params, resources, cache, p, c))

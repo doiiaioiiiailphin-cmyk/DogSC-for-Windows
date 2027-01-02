@@ -291,6 +291,292 @@
     }
   },
   {
+    "name": "title_list",
+    "description": "Find built-in editable titles and effects by name or category. Set mine:true only when the user wants to browse their saved titles. Returns IDs, not local paths.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "mine": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer"
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "title_read",
+    "description": "Read a built-in ID or a saved title ID + digest before making a variation. Returns supported style keys, editable text, layers and opaque asset keys. No media contents. Groups are placed together then edited as separate clips.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "title_create",
+    "description": "Save a NEW editable title in My Templates. Never places it or overwrites another title. For a blank design supply layers (bottom first). Or use baseID from title_read, plus digest for saved titles. Omitted fields persist. layers replaces all layers. Normalized centre x/y, width/height in 0–1, angle in degrees, delay/enter/exit in seconds, colors #RRGGBB. Set style.layerAspect to the design width divided by height to fit all added layers together. 0 follows the canvas. layerX/Y align within free space (0.5 centres). Image asset, picture and badges accept a supplied local image path or a key of the base title. sound is a built-in ID or none, or pass a local soundPath instead. Return the saved name. Only place separately when asked.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "baseID": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "placement": {
+          "type": "string",
+          "enum": [
+            "main",
+            "overlay"
+          ]
+        },
+        "duration": {
+          "type": "number"
+        },
+        "fields": {
+          "type": "object"
+        },
+        "style": {
+          "type": "object",
+          "properties": {
+            "font": {
+              "type": "string",
+              "enum": [
+                "modern",
+                "serif",
+                "rounded",
+                "mono"
+              ]
+            },
+            "textColor": {
+              "type": "string"
+            },
+            "background": {
+              "type": "string"
+            },
+            "accent": {
+              "type": "string"
+            },
+            "layerAspect": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "layerX": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "layerY": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "picture": {
+              "type": "string"
+            },
+            "fitPicture": {
+              "type": "boolean"
+            },
+            "pictureX": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "pictureY": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "pictureZoom": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 3
+            },
+            "badges": {
+              "type": "object"
+            },
+            "noseX": {
+              "type": "number"
+            },
+            "noseY": {
+              "type": "number"
+            },
+            "noseScale": {
+              "type": "number"
+            },
+            "strength": {
+              "type": "number"
+            },
+            "fromRight": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "image",
+                  "box",
+                  "ellipse",
+                  "line",
+                  "star",
+                  "arrow",
+                  "heart"
+                ]
+              },
+              "text": {
+                "type": "string"
+              },
+              "asset": {
+                "type": "string"
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "width": {
+                "type": "number"
+              },
+              "height": {
+                "type": "number"
+              },
+              "color": {
+                "type": "string"
+              },
+              "font": {
+                "type": "string",
+                "enum": [
+                  "modern",
+                  "serif",
+                  "rounded",
+                  "mono"
+                ]
+              },
+              "weight": {
+                "type": "integer"
+              },
+              "angle": {
+                "type": "number"
+              },
+              "opacity": {
+                "type": "number"
+              },
+              "radius": {
+                "type": "number"
+              },
+              "entrance": {
+                "type": "string",
+                "enum": [
+                  "still",
+                  "fade",
+                  "pop",
+                  "rise",
+                  "slide",
+                  "wipe",
+                  "type",
+                  "scan",
+                  "spin"
+                ]
+              },
+              "delay": {
+                "type": "number"
+              },
+              "enter": {
+                "type": "number"
+              },
+              "exit": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "sound": {
+          "type": "string"
+        },
+        "soundPath": {
+          "type": "string"
+        },
+        "volume": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "muted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "title_place",
+    "description": "Place a saved title in the current timeline, only when requested. Use its exact id and digest. start in output seconds. Defaults to the saved placement. A main insert adds time, overlay must fit. Groups keep their saved roles. Optional revision guards against timeline changes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "start": {
+          "type": "number"
+        },
+        "placement": {
+          "type": "string",
+          "enum": [
+            "main",
+            "overlay"
+          ]
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "digest",
+        "start"
+      ]
+    }
+  },
+  {
     "name": "template_read",
     "description": "Browse local style packs. Folders return immediate entries and all nested HTML paths in templates. Folder and template results include applicable README paths and introductions in styleGuides. Pass a returned relative path to read a README or inspect template properties, editable imageSlots, camera placement and soundCues. includeSource returns authored HTML.",
     "inputSchema": {
@@ -500,7 +786,7 @@
   },
   {
     "name": "timeline_update",
-    "description": "Apply partial patches to existing native objects in one undoable edit. changes [{id,patch}] uses the value shape from timeline_inspect; omitted fields stay unchanged. Supports zoom, 3D, camera motion, highlight, sticker, animation, video, audio, subtitle, and main clip source/media/appearance/audio. On a video, patch maskShape (矩形/圆角矩形/圆形), maskCornerRadius (0–0.5 of short edge), cameraMode (pictureInPicture/videoInFront), or layerIndex among visual overlays. Main patch.source {start?,end?,speed?} trims or extends media-source edges and ripples dependent tracks, like manual edge dragging. Optional revision detects intervening edits. Returns actual updated values.",
+    "description": "Apply partial patches to existing native objects in one undoable edit. changes [{id,patch}] uses the value shape from timeline_inspect; omitted fields stay unchanged. Supports zoom, 3D, camera motion, highlight, sticker, animation, video, audio, subtitle, and main clip source/media/appearance/audio. For a drawn sticker, patch design.ink (#RRGGBB), design.text or design.mirrored where supported. Animated marks take design.motion fields from sticker_list: duration and delay in local seconds (0-5; duration 0 shows instantly), height in canvas-width units, stroke/radius/head in 1920-wide points, bend (-1 to 1), pointer approachX/Y in canvas widths. Set clip width and rotationDegrees separately. Legacy drawings may support design.stretch. Its symbol and generated image path are read-only. On a video, patch maskShape (矩形/圆角矩形/圆形), maskCornerRadius (0–0.5 of short edge), cameraMode (pictureInPicture/videoInFront), or layerIndex among visual overlays. Main patch.source {start?,end?,speed?} trims or extends media-source edges and ripples dependent tracks, like manual edge dragging. Optional revision detects intervening edits. Returns actual updated values.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -532,12 +818,34 @@
     }
   },
   {
+    "name": "sticker_list",
+    "description": "List DogSC stickers for timeline_add_sticker by optional category, name, style or keyword in English or Chinese. For animated marks returns each style's supported motion fields and defaults for timeline_update. Excludes personal files.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": []
+    }
+  },
+  {
     "name": "timeline_add_sticker",
-    "description": "Place an image as a native editable sticker over the program. start/end are output seconds; x/y are canvas centre coordinates (0-1); width is canvas width fraction.",
+    "description": "Place an editable sticker. Supply a local image path, or a stickerID only if returned by sticker_list. Never supply both. For drawn annotations optionally set color (#RRGGBB), and text for numbered steps (1-3 space-separated numbers of 1-3 digits each) or bubbles (up to 24 characters). start/end are output seconds, x/y are canvas centre coordinates (0-1) or the click point for a pointer, width is a fraction of canvas width.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "path": {
+          "type": "string"
+        },
+        "stickerID": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        },
+        "text": {
           "type": "string"
         },
         "start": {
@@ -560,7 +868,6 @@
         }
       },
       "required": [
-        "path",
         "start",
         "end"
       ]
@@ -1207,6 +1514,63 @@
         }
       },
       "required": []
+    }
+  },
+  {
+    "name": "video_export",
+    "description": "Start a video export only when requested by the user. Requires revision from a fresh timeline_get. Uses DogSC's current settings, prepared video and configured export folder. No overwrites. Optional name is a filename without extension. Omit segmentIds for the whole program or pass contiguous main-track IDs. Returns exportId, not proof of delivery. Poll video_export_status before reporting success.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "segmentIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "revision"
+      ]
+    }
+  },
+  {
+    "name": "video_export_status",
+    "description": "Read the current conversation's video export. Omit exportId to resume the last job for this project after interruption. waitSeconds (0 to 15) waits for a terminal state. Only completed includes a verified output path.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "exportId": {
+          "type": "string"
+        },
+        "waitSeconds": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 15
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "video_export_cancel",
+    "description": "Cancel a video export started by this assistant on explicit user request. Requires its exportId. Never controls a manual export. Check video_export_status to confirm the result.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "exportId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "exportId"
+      ]
     }
   },
   {

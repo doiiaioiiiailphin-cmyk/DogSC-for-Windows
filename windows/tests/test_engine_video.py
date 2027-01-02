@@ -79,6 +79,28 @@ class VideoTests(unittest.TestCase):
             self.assertGreater(r.render(.2, 320, 180).mean(), 80)
             self.assertEqual(r.render(2, 160, 90).shape, (90, 160, 3))
 
+    def test_scrub_cache_is_exact_bounded_and_released(self):
+        from unittest.mock import patch
+        with Renderer(self.project) as live, Renderer(self.project) as reference:
+            live.media.set_scrubbing(True)
+            cache = live.media.scrub_cache
+            cache.budget = 2 << 20
+            live.render(0, 320, 180)
+            live.render(17/24, 320, 180)
+            reader = next(iter(live.media._readers.values()))
+            with patch.object(reader, "_seek", wraps=reader._seek) as seek:
+                for i in range(16, 8, -1):
+                    np.testing.assert_array_equal(live.render(i/24, 320, 180),
+                                                  reference.render(i/24, 320, 180))
+                seek.assert_not_called()
+            self.assertGreater(cache.used, 0)
+            self.assertLessEqual(cache.used, cache.budget)
+            live.media.set_scrubbing(False)
+            self.assertIsNone(reader.scrub_cache)
+            self.assertIsNone(live.media.scrub_cache)
+            np.testing.assert_array_equal(live.render(5/24, 320, 180),
+                                          reference.render(5/24, 320, 180))
+
     def test_vfr(self):
         path = make_video(self.root / "variable.mp4", fps=30, count=5,
                           timestamps=[0, 2, 4, 11, 18], linear=False)

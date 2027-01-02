@@ -1,7 +1,7 @@
 import Foundation
 import RecorderCore
 
-// Pinned excerpts from v0.4.3, expanded by tools/native_overlay.py.
+// Pinned excerpts from v0.4.5, expanded by tools/native_overlay.py.
 private @ADJUST@
 
 private @CONSTRAINTS@
@@ -15,6 +15,8 @@ private struct MediaBounds {
     let playbackRate: Double
     let sourceFileEnd: Double?
     let isFreezeFrame: Bool
+    let isTitleScene: Bool
+    let stickerLoopDuration: Double?
 @BOUNDS@
 
 private final class OverlayTransaction {
@@ -49,7 +51,8 @@ private final class OverlayTransaction {
         let kind=kinds[Int(values[2])]
         originals=original
         bounds=MediaBounds(kind:kind,original:original[0],sourceStart:media[0],playbackRate:media[1],
-                           sourceFileEnd:media[2]>0 ? media[2] : nil,isFreezeFrame:media[3] != 0)
+                           sourceFileEnd:media[2]>0 ? media[2] : nil,isFreezeFrame:media[3] != 0,
+                           isTitleScene:media[4] != 0,stickerLoopDuration:media[5]>0 ? media[5] : nil)
         if kind != .subtitle {
             constraints=nil
         } else if moving==1 {
@@ -78,6 +81,9 @@ private final class OverlayTransaction {
         }
         out[0]=value.startTime
         out[1]=value.duration
+        if length>2*originals.count {
+            out[2*originals.count]=bounds.leadingSourceStart(at:value.startTime)
+        }
         // EditorTimelineOverlayTracks.updateOverlayTimingDraft moves each
         // additional selected overlay with the resolved delta and its own end limit.
         let groupDelta=value.startTime-original.startTime
@@ -93,8 +99,8 @@ private final class OverlayTransaction {
 @_cdecl("dogsc_overlay_begin")
 public func overlayBegin(_ input:UnsafePointer<Double>?,_ length:Int,_ moving:Int,
                          _ mode:Int32,_ duration:Double)->UnsafeMutableRawPointer? {
-    guard let input,length>=7,(length-4)%3==0,
-          let tx=OverlayTransaction(input,(length-4)/3,moving,mode,duration) else { return nil }
+    guard let input,length>=9,(length-6)%3==0,
+          let tx=OverlayTransaction(input,(length-6)/3,moving,mode,duration) else { return nil }
     return Unmanaged.passRetained(tx).toOpaque()
 }
 

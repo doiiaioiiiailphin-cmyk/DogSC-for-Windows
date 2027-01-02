@@ -75,14 +75,20 @@ class Assistant(unittest.TestCase):
         return call(self.editor, command, params)
 
     def test_catalog(self):
-        self.assertEqual(len(CATALOG), 39)
+        self.assertEqual(len(CATALOG), 47)
         from tools.catalog import generate
+        from studio.mcp_server import APPLICATION, external_tools
 
         self.assertEqual(
             {d["name"]: d["inputSchema"] for d in generate()},
             {d["name"]: d["inputSchema"] for d in tools_for()},
         )
-        self.assertEqual(len(tools_for(True)), 38)
+        self.assertEqual(len(tools_for(True)), 46)
+        self.assertEqual({d["name"]: d["inputSchema"] for d in generate(True)},
+                         {k:d["inputSchema"] for k,d in APPLICATION.items()})
+        self.assertEqual(len(external_tools(False)), 56)
+        self.assertEqual(len(external_tools(True)), 55)
+        self.assertIn("HWND", APPLICATION["recording_prepare"]["description"])
         self.assertNotIn(
             "sound",
             next(t for t in tools_for(True) if t["name"] == "html_create")["inputSchema"]["properties"],
@@ -93,6 +99,35 @@ class Assistant(unittest.TestCase):
         self.assertIn("配乐和短音效", guide)
         self.assertNotIn("原创配乐", guide)
         self.assertIsNone(protocol(dict(method="notifications/initialized"), self.root))
+
+    def test_export_scope_pins_external_project_and_private_conversation(self):
+        from studio.connector import revision
+        w = self.editor
+        w.source = self.root / "project.json"
+        w.host = SimpleNamespace(editor=w, switching=False, quitting=False, busy=False)
+        bridge = SimpleNamespace(editor=w, scope="editor", confirming=False, handler=None)
+        args = dict(revision=revision(w.doc))
+        with patch("studio.agent_export.perform", return_value={"state":"exporting"}) as start:
+            with self.assertRaisesRegex(ValueError, "projectPath"):
+                assistant.Bridge.call(bridge, "video_export", args)
+            with self.assertRaisesRegex(ValueError, "active project changed"):
+                assistant.Bridge.call(bridge, "video_export", args | dict(projectPath=str(self.root/"other")))
+            start.assert_not_called()
+            correct = args | dict(projectPath=str(self.root), thread="cannot-override")
+            assistant.Bridge.call(bridge, "video_export", correct)
+            self.assertIsNone(start.call_args.kwargs["thread"])
+            call(w, "video_export", args, thread="private-1")
+            self.assertEqual(start.call_args.kwargs["thread"], "private-1")
+            w._ai_job = object()
+            with self.assertRaisesRegex(ValueError, "in-app assistant"):
+                assistant.Bridge.call(bridge, "video_export_status", {})
+            w._ai_job = None
+            w._export_dialog = SimpleNamespace(task=object())
+            with self.assertRaisesRegex(ValueError, "Video export in progress"):
+                call(w, "marker_add", dict(start=.2, name="mark"))
+            call(w, "video_export_status", {}, thread="private-1")
+            self.assertEqual(start.call_args.kwargs["thread"], "private-1")
+        self.consent.assert_not_called()
 
     def test_bridge_process(self):
         original = deepcopy(self.doc.data)
@@ -134,7 +169,7 @@ class Assistant(unittest.TestCase):
             self.assertEqual(proc.state(), QProcess.ProcessState.NotRunning)
             self.assertEqual(proc.exitCode(), 0, bytes(proc.readAllStandardError()))
             rows = [json.loads(row)["result"] for row in bytes(proc.readAllStandardOutput()).splitlines()]
-            self.assertEqual(len(rows[1]["tools"]), 38)
+            self.assertEqual(len(rows[1]["tools"]), 46)
             self.assertEqual(json.loads(rows[2]["content"][0]["text"])["duration"], 3.0)
             self.assertTrue(json.loads(rows[3]["content"][0]["text"])["applied"])
             self.assertEqual(json.loads(rows[4]["content"][0]["text"])["markers"][0]["name"], "打点")
@@ -273,6 +308,34 @@ class Assistant(unittest.TestCase):
         self.assertEqual(self.use("template_read")["templates"], [])
         with self.assertRaises(ValueError):
             self.use("template_read", path=str(self.file))
+
+    def test_programme_audio_receipt(self):
+        def audio(thread="one", **params):
+            return call(self.editor, "audio_export", params, thread=thread)
+        self.use("timeline_add_audio", path=str(self.audio), start=.3, kind="voiceover")
+        original = audio()
+        self.assertFalse(original["reused"])
+        self.assertEqual(audio(), original | dict(reused=True))
+        self.use("settings_set", patch={"canvas":{"padding":17}})
+        copy = self.root / "temporary" / "copy.m4a"
+        self.assertTrue(audio(path=str(copy))["reused"])
+        source = Path(original["path"])
+        self.assertFalse(source.samefile(copy))
+        self.assertEqual(source.read_bytes(), copy.read_bytes())
+        self.assertEqual(audio()["path"], str(copy))
+        copy.write_bytes(b"edited")
+        replacement = audio()
+        self.assertFalse(replacement["reused"])
+        self.assertEqual(copy.read_bytes(), b"edited")
+        self.assertFalse(audio("two")["reused"])
+        self.assertTrue(audio("two")["reused"])
+        item = next(e for e in self.doc.data["effects"] if e["type"] == "audio")
+        item["volume"] = .2
+        self.assertFalse(audio("two")["reused"])
+        with self.assertRaisesRegex(ValueError, "workspace"):
+            audio(path=str(Path(__file__).resolve().parent / "outside.m4a"))
+        with self.assertRaisesRegex(ValueError, "M4A"):
+            audio(path=str(self.root / "outside.mp4"))
 
     def test_remote_contract_without_network(self):
         with patch("studio.bridge_download.read_https") as fetch:

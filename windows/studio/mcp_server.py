@@ -13,6 +13,8 @@ from .connector import CATALOG, tools_for
 
 
 APPLICATION = {t["name"]:t for t in json.loads(Path(__file__).with_name("application_tools.json").read_bytes())}
+APPLICATION["recording_prepare"]["description"] = APPLICATION["recording_prepare"]["description"].replace(
+    "macOS window ID", "Windows window handle (HWND)")
 EMPTY = {"project_summary", "media_list", "timeline_get", "media_import"}
 
 
@@ -24,6 +26,10 @@ def external_tools(codex):
     media["description"]=("Import local files into the active project. For a new empty project, the first batch "
                           "must be ordered absolute video/image paths and becomes the main track. In an existing "
                           "edit this copies files into the project bin without inserting clips.")
+    export=next(tool for tool in tools if tool["name"]=="video_export")
+    export["inputSchema"]["properties"]["projectPath"]={"type":"string","description":
+        "Exact projectPath from app_status for the requested editor."}
+    export["inputSchema"]["required"].append("projectPath")
     return [*APPLICATION.values(),*tools]
 
 
@@ -127,7 +133,7 @@ def protocol(packet, data, codex=False, *, private=False):
         result = dict(
             protocolVersion=version,
             capabilities={"tools": {"listChanged": False}},
-            serverInfo={"name": "DogSC-Windows", "version": "0.4.4"},
+            serverInfo={"name": "DogSC-Windows", "version": "0.4.5"},
         )
     elif method == "ping":
         result = {}

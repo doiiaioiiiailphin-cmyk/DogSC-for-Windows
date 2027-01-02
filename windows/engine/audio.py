@@ -8,10 +8,12 @@ uncompressed array for long screen recordings.
 from __future__ import annotations
 
 import math
+import threading
 import wave
+from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import chain
 from pathlib import Path
@@ -30,6 +32,8 @@ from .sync import intervals
 RATE = 48_000
 CLOCK = Fraction(1, RATE)
 BLOCK = 4096
+_profiles = OrderedDict()
+_profile_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -46,6 +50,10 @@ class _Span:
     fade_out: int
     loop_samples: int = 0
     duck: tuple[tuple[int, int], ...] = ()
+    role: str = ""
+    group: str = ""
+    source_samples: int = 0
+    calibration: float = 0.
 
 
 def _duck_windows(speech, first, stop, fade_in, fade_out):
@@ -76,13 +84,14 @@ def _plan(project, begin, end):
                          (item.get("type") == "audio" and (item.get("audio_kind") or item.get("kind")) == "voiceover"
                           and not item.get("muted") and item.get("volume", 1) > 0)))
 
-    def add(item, path, volume, *, explicit=False, offset=0.0, domain=None, fading=None):
+    def add(item, path, volume, *, explicit=False, offset=0.0, domain=None, fading=None,
+            role="", group=""):
         if not path or volume <= 0 or item.get("muted") or item.get("hidden") or not item.get("enabled", True):
             return
         if domain and (item.get("sync") or {}).get(domain):
             for a, b, origin, velocity in intervals(item, domain):
                 segment = item | {"in": origin, "speed": velocity, "start": a, "duration": b - a}
-                add(segment, path, volume, explicit=explicit, fading=item)
+                add(segment, path, volume, explicit=explicit, fading=item, role=role, group=group)
             return
         path = str(path)
         if Path(path).suffix.lower() in MediaPool.STILL:
@@ -119,12 +128,20 @@ def _plan(project, begin, end):
         windows = ()
         if item.get("duck") and (item.get("audio_kind") or item.get("kind")) != "voiceover":
             windows = _duck_windows(speech, left, right, fade_in, fade_out)
+        origin = item.get("video_origin") or {}
+        if origin.get("isRecordingSound"):
+            group = str(origin.get("group") or "")
+            role = "mic" if origin.get("microphone") else "system"
+        elif origin.get("normalizesAsVoice") or item.get("audio_kind", item.get("kind")) == "voiceover":
+            role = "voice"
         result.append(_Span(
             path, first, stop, src, speed, min(volume, 27.0), left, right,
             fade_in, fade_out, loop_samples if item.get("loop") else 0, windows,
+            role, group, loop_samples,
         ))
 
-    for clip in project.get("clips", []):
+    for index, clip in enumerate(project.get("clips", [])):
+        group = f"clip-{index}"
         style = resolved_style(project, clip)
         if "audio_parts" in clip:
             for part in linked_effects(clip, style):
@@ -140,10 +157,12 @@ def _plan(project, begin, end):
             system = clip.get("system_audio")
             domain = "system_audio" if system or "system_audio" in offsets else "path"
             add(clip, system or clip.get("path"), gain * float(style["system_volume"]),
-                explicit=bool(system), offset=float(offsets.get(domain, 0)), domain=domain)
+                explicit=bool(system), offset=float(offsets.get(domain, 0)), domain=domain,
+                role="" if clip.get("inserted_id") else "system", group=group)
         if not style["mic_muted"]:
             add(clip, clip.get("microphone"), gain * float(style["mic_volume"]),
-                explicit=True, offset=float(offsets.get("microphone", 0)), domain="microphone")
+                explicit=True, offset=float(offsets.get("microphone", 0)), domain="microphone",
+                role="mic", group=group)
         if clip.get("camera") != clip.get("path"):
             add(clip, clip.get("camera"), gain * float(style["camera_volume"]),
                 offset=float(offsets.get("camera", 0)), domain="camera")
@@ -253,11 +272,60 @@ def _stretched(samples, speed):
                 break
 
 
+def _source_profile(span, cancel):
+    from .loudness import Meter
+    info = Path(span.path).stat()
+    system = span.role == "system"
+    key = span.path, info.st_ino, info.st_size, info.st_mtime_ns, system
+    with _profile_lock:
+        if key in _profiles:
+            _profiles.move_to_end(key)
+            return _profiles[key]
+    meter = Meter()
+    for samples in _slice(span.path, 0, span.source_samples, cancel):
+        meter.feed(samples)
+    profile = meter.calibration(system)
+    with _profile_lock:
+        _profiles[key] = profile
+        if len(_profiles) > 256:
+            _profiles.popitem(last=False)
+    return profile
+
+
+def _calibrate(spans, cancel):
+    """A recording's digital audio is lifted only when its microphone is absent."""
+    profiles, voices = {}, {}
+    for s in spans:
+        check_cancel(cancel)
+        if not s.role:
+            continue
+        key = s.path, s.role
+        if key not in profiles:
+            profiles[key] = _source_profile(s, cancel)
+        if s.role == "mic" and s.group and profiles[key][1]:
+            voices.setdefault(s.group, []).append((s.clip_begin, s.clip_end))
+    result = []
+    for s in spans:
+        if not s.role:
+            result.append(s)
+            continue
+        gain = profiles[s.path, s.role][0]
+        under_voice = s.role == "system" and any(
+            a < s.clip_end and b > s.clip_begin for a, b in voices.get(s.group, ()))
+        result.append(replace(s, calibration=gain, volume=s.volume / gain if under_voice else s.volume))
+    return result
+
+
 class _Track:
     def __init__(self, span, cancel):
         self.span = span
         self.decoder = _decode(span, cancel)
-        self.samples = _stretched(self.decoder, span.rate)
+        samples = self.decoder
+        if span.calibration:
+            from .loudness import SourceProcessor
+            processor = SourceProcessor(span.calibration)
+            samples = (processor.process(block) for block in self.decoder)
+        self.samples = _stretched(samples, span.rate)
         self.pending = np.empty((2, 0), np.float32)
         self.duck_index = 0
 
@@ -309,6 +377,7 @@ class AudioMix:
         self.cues = interaction.plan(project, start, end, cancel)
         self.audible = bool(self.spans or self.cues)
         self.match = resolved_style(project)["match_loudness"] and self.audible
+        self._calibrated = False
 
     def _blocks(self):
         active: list[_Track] = []
@@ -335,6 +404,9 @@ class AudioMix:
 
     def _match_gain(self):
         from .loudness import Meter
+        if not self._calibrated:
+            self.spans = _calibrate(self.spans, self.cancel)
+            self._calibrated = True
         meter = Meter()
         for block in self._blocks():
             meter.feed(block)

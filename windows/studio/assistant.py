@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 import time
 
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QObject, QTimer
 from PySide6.QtNetwork import QLocalServer
 from .theme import tr
 from .bridge_local import (TOOL_STEPS, _count, changes, completed_step, is_question,
@@ -397,6 +397,8 @@ def _current(editor, doc, revision):
 def _commit(editor, ops, revision, summary="", *, approval=True, cancelled=lambda: False, receipts=None):
     if not ops:
         return []
+    if getattr(getattr(editor, "_export_dialog", None), "task", None):
+        raise ValueError("Video export in progress. Wait for completion before modifying the project or its assets.")
     doc = editor.doc
     _current(editor, doc, revision)
     proposal = simulate(doc, ops, receipts=receipts)
@@ -447,10 +449,14 @@ def _attachment_note(editor, attachments):
     return "\n\n"+"\n".join(notes), images
 
 
-def run_request(editor, prompt, *, attachments=(), history=(), prepare_speech=False, on_progress=None, on_step=None, on_reply=None,
+def run_request(editor, prompt, *, thread=None, attachments=(), history=(), prepare_speech=False, on_progress=None, on_step=None, on_reply=None,
                 on_applied=None, on_result=None, on_error=None):
     """Return a cancellable Job for media/CLI requests. Deliver all callbacks on the GUI thread."""
     provider = editor.settings.value("ai/provider", "local")
+    # Pin every private bridge to this conversation for the entire CLI turn.
+    thread = thread or getattr(getattr(editor.library, "chat", None), "thread", None)
+    if not isinstance(thread, str) or not thread:
+        thread = secrets.token_hex(16)
     doc, submitted, finished = editor.doc, None, False
     revision = doc.revision
     local = provider == "local"
@@ -537,6 +543,10 @@ def run_request(editor, prompt, *, attachments=(), history=(), prepare_speech=Fa
         if not on_step:
             return
         frame = current.last if current is not None and phase!="failed" else {}
+        if method.startswith("video.export") and (result or {}).get("state") in ("failed", "unavailable"):
+            phase = "failed"
+        if name == "video_export_status" and phase == "succeeded" and not frame.get("title"):
+            return
         extra = {}
         if result and phase=="succeeded":
             if method in ("canvas.review", "canvas.snapshot") and result.get("path"):
@@ -572,7 +582,8 @@ def run_request(editor, prompt, *, attachments=(), history=(), prepare_speech=Fa
         activity(name, params=params)
         try:
             response = call(editor, name, params, preparation=preparation, guard=guard,
-                            cancelled=submitted.cancelled.is_set, replacing=anchor)
+                            cancelled=submitted.cancelled.is_set, replacing=anchor, thread=thread,
+                            activity=feedback.active)
         except InterruptedError:
             feedback.complete(phase="cancelled")
             raise
@@ -580,17 +591,18 @@ def run_request(editor, prompt, *, attachments=(), history=(), prepare_speech=Fa
             activity(name,phase="failed")
             raise
         delta = []
-        if response.get("applied") and doc.revision != revision:
+        info = response if isinstance(response, dict) else {}
+        if info.get("applied") and doc.revision != revision:
             revision = doc.revision
             anchor = doc.undo_stack[-1] if doc.undo_stack and doc.data != original else None
             delta = changes(before, doc.data)
-        if response.get("applied") is False:
+        if info.get("applied") is False:
             summary = message("保留原剪辑。", "Kept the original edit.")
         else:
-            count = next((len(value) for value in (response.get("segments"), response.get("cues"),
+            count = next((len(value) for value in (info.get("segments"), info.get("cues"),
                           params.get("cues"), params.get("ranges")) if isinstance(value, list)), 1)
             summary = completed_step(name, count, delta)
-        activity(name, summary, result=response)
+        activity(name, summary, result=info)
         return response
 
     def ready(value):
@@ -687,7 +699,19 @@ def run_request(editor, prompt, *, attachments=(), history=(), prepare_speech=Fa
                 guide = (editor.resources / "Agent" / "DogSC-Skill.md").read_text("utf-8")
                 guide = re.sub(r"<!-- external-client -->.*?<!-- /external-client -->", "", guide, flags=re.S)
                 instructions = guide.split("# DogSC 编辑技能", 1)[-1].split("## Codex 生成声音", 1)[0].strip()
-            detail = (instructions + "\n工程摘要\n" + json.dumps(snapshot(doc), ensure_ascii=False)
+            context = snapshot(doc)
+            receipt = getattr(editor, "_agent_export", None)
+            if connected and receipt and receipt.thread == thread:
+                current = receipt.status(editor)
+                current.pop("error", None)
+                context["videoExport"] = current
+            audio = getattr(editor, "_agent_audio", None)
+            if connected and thread and audio and audio.thread == thread:
+                from .connector import revision as project_revision
+                if audio.revision == project_revision(doc) and audio.valid():
+                    context["programAudioFile"] = str(audio.path)
+                    context["duration"] = doc.duration
+            detail = (instructions + "\n工程摘要\n" + json.dumps(context, ensure_ascii=False)
                       + ("\n对话记录\n" + previous if previous else "") + "\n要求\n" + prompt + reference)
             if not confirm(editor, "向所选助手发送以下内容", detail, "发送"):
                 end(message("已取消发送", "Send cancelled"), True)
@@ -750,6 +774,15 @@ class Bridge(QObject):
         self.server.newConnection.connect(self.connected)
         self.clients = {}
         self.confirming = False
+        if scope == "editor":
+            from .assistant_feedback import Turn
+            self._external = Turn(editor)
+            self._expiry = QTimer(self, singleShot=True, interval=3000)
+            self._expiry.timeout.connect(self._finish_external)
+
+    def _finish_external(self):
+        if not getattr(self.editor, "_ai_job", None) and not self.editor.is_closed:
+            self._external.finish()
 
     def connected(self):
         while self.server.hasPendingConnections():
@@ -790,9 +823,10 @@ class Bridge(QObject):
         from .connector import call
 
         if self.scope=="application":
-            if not self.handler or self.confirming and name!="app_status":
+            from .project_commands import monitoring
+            if not self.handler or (self.confirming and not monitoring(name, params)):
                 raise ValueError("项目操作正在进行中。")
-            if name=="app_status":
+            if monitoring(name, params):
                 return self.handler(name,params)
             self.confirming=True
             try:
@@ -808,12 +842,33 @@ class Bridge(QObject):
             if self.scope=="editor":
                 from .project_commands import validate
                 host=self.editor.host
+                if getattr(self.editor, "_ai_job", None) or getattr(getattr(
+                        self.editor.library, "chat", None), "running", False):
+                    raise ValueError("The in-app assistant is working on this editor. Wait for it to finish, then read the current timeline.")
+                if name=="video_export" and not params.get("projectPath"):
+                    raise ValueError("Pass the current projectPath from app_status.")
                 def guard():
                     if host.editor is not self.editor or host.quitting or host.switching or host.busy:
                         raise ValueError("项目正在切换，请重新确认当前项目。")
                     validate(self.editor,params)
                 guard()
-                return call(self.editor, name, params, guard=guard)
+                from .assistant_feedback import metrics
+                tool = metrics()["tools"].get(name)
+                if not tool or not hasattr(self, "_external"):
+                    return call(self.editor, name, params, guard=guard)
+                if not self._expiry.isActive():
+                    self._external.reset()
+                self._expiry.stop()
+                self._external.begin(tool[0], params)
+                try:
+                    result = call(self.editor, name, params, guard=guard, activity=self._external.active)
+                    self._external.complete(result)
+                    return result
+                except Exception:
+                    self._external.complete(phase="failed")
+                    raise
+                finally:
+                    self._expiry.start()
             return call(self.editor, name, params)
         finally:
             self.confirming = False

@@ -10,7 +10,7 @@ from .theme import tr
 # Only sliderRow(..., showsCanvasValue: true) belongs in this set.
 FIELDS = {"摄像头大小","圆角程度","摄像头描边","摄像头阴影","水平","垂直","素材缩放",
           "画布边距","画面圆角","内容圆角","外描边","阴影强度","框体比例","顶栏高度",
-          "框体外圆角","放大比例","终点比例","进入时长","退出时长"}
+          "框体外圆角","调平","放大比例","终点比例","进入时长","退出时长"}
 
 
 def percent(n):
@@ -85,7 +85,8 @@ class Feedback(QObject):
         drag = c.controls.gesture()
         if c.snap:
             guides = dict(c.snap)
-            snap_guides(p,frame,(guides.get("x",-1.),guides.get("y",-1.)))
+            snap_guides(p,frame,(guides.get("x",-1.),guides.get("y",-1.)),
+                        drag.projected_guides if drag else ())
         if drag and drag.editing:
             item = c.doc.lookup(drag.shape.id)
             if not item:

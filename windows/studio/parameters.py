@@ -7,6 +7,7 @@ import time
 from PySide6.QtCore import Qt, QRectF, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QSizePolicy
+from shiboken6 import isValid
 
 from ui_motion import Motion
 from . import measurements
@@ -66,6 +67,7 @@ class ParameterSlider(SeekSlider):
         self._precise = float(value)
         super().__init__(lo, hi, value, default)
         self.knee = knee
+        self.centered_scale = None
         self.valueChanged.connect(self._publish)
         self.engaged = Motion(self, "micro", lambda _: self.update())
         self.dragging = Motion(self, "micro", lambda _: self.update())
@@ -128,12 +130,16 @@ class ParameterSlider(SeekSlider):
         span = self.maximum() - self.minimum()
         if span <= 0:
             return 0.0
+        if self.centered_scale:
+            return self.centered_scale(v / 10, 0)
         delta = clamp(v - self.minimum(), 0, span)
         return log1p(delta / self.knee) / log1p(span / self.knee) if self.knee else delta / span
 
     def from_position(self, t):
         span = self.maximum() - self.minimum()
         t = clamp(t, 0.0, 1.0)
+        if self.centered_scale:
+            return round(self.centered_scale(t, 1)*10)
         delta = self.knee * expm1(t * log1p(span / self.knee)) if self.knee else t * span
         return self.minimum() + (delta if self.continuous else round(delta))
 
@@ -303,7 +309,6 @@ class ValueBox(QDoubleSpinBox):
     def bind_surface(self, bar, title, layout, *, exact=True):
         """Keep the original 52 pt frame while the visible number changes width."""
         self.bar, self.title, self.row = bar, title, layout
-        self.spacer = layout.itemAt(layout.count() - 2).spacerItem()
         self.setProperty("sourceReadout", exact)
         if exact:
             if not bar.property("mixed") and self.suffix() in ("s", "×") and self.decimals() > 2:
@@ -319,7 +324,20 @@ class ValueBox(QDoubleSpinBox):
         self.fit_number(self.text())
 
     def fit_number(self, text):
-        if not hasattr(self, "row"):
+        # Qt owns the spacer. A rebuild can remove it before the spin box
+        # receives its deferred focus/visibility updates. Resolve the current
+        # gap from the live layout instead of retaining a borrowed layout item.
+        row = getattr(self, "row", None)
+        if row is None or not isValid(row):
+            return
+        index = row.indexOf(self)
+        if index < 1:
+            return
+        gap = row.itemAt(index - 1)
+        if gap is None or not isValid(gap):
+            return
+        spacer = gap.spacerItem()
+        if spacer is None or not isValid(spacer):
             return
         # The native monospaced advance in GroupViews, 12.5pt. Use the
         # observed AX size for known patterns and its intrinsic width otherwise.
@@ -327,12 +345,12 @@ class ValueBox(QDoubleSpinBox):
         width = round(max(44, min(52, 14 + advance)))
         width, height = measurements.field(self.title, text, width)
         width = max(44, min(52, width))
-        if self.width() == width and self.height() == height and self.spacer.sizeHint().width() == 52 - width:
+        if self.width() == width and self.height() == height and spacer.sizeHint().width() == 52 - width:
             self.update()
             return
+        spacer.changeSize(52 - width, 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
+        row.invalidate()
         self.setFixedSize(width, height)
-        self.spacer.changeSize(52 - width, 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
-        self.row.invalidate()
         if getattr(self, "readout", None) and self.readout.active:
             self.readout.layout_draft()
         self.update()

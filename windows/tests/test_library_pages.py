@@ -1,4 +1,4 @@
-"""State and input ownership across the five actual editor library pages."""
+"""State and input ownership across all six editor library pages."""
 
 from __future__ import annotations
 
@@ -347,11 +347,11 @@ class LibraryPages(unittest.TestCase):
         rail.choose("assistant")
         for height, cell in (
             (645, 55),
-            (460, 55),
+            (460, 53),
             (459, 55),
-            (324, 42),
-            (289, 35),
-            (284, 34),
+            (324, 34),
+            (289, 30),
+            (284, 30),
             (264, 30),
             (249, 30),
         ):
@@ -359,14 +359,15 @@ class LibraryPages(unittest.TestCase):
             app.processEvents()
             buttons = list(rail.buttons.values())
             self.assertEqual(rail.strip.height(), height - 80)
-            self.assertEqual([b.height() for b in buttons], [cell] * 5)
+            self.assertEqual(list(rail.buttons), ["media","titles","captions","stickers","music","assistant"])
+            self.assertEqual([b.height() for b in buttons], [cell] * 6)
             self.assertEqual(buttons[0].compact, height < 460)
             self.assertEqual(buttons[1].y() - buttons[0].y(), cell + (4 if height < 460 else 8))
             self.assertEqual(rail.record_btn.y(), rail.strip.height())
             self.assertEqual(rail.project_btn.y(), height - 42)
             self.assertEqual(rail.indicator, buttons[-1])
             self.assertEqual(rail.position, buttons[-1].y())
-        self.assertEqual(rail.overflow, 15)
+        self.assertEqual(rail.overflow, 49)
         pt = QPointF(12, 100)
         app.sendEvent(
             rail,
@@ -381,7 +382,7 @@ class LibraryPages(unittest.TestCase):
                 False,
             ),
         )
-        self.assertEqual(rail.scroll_offset, 15)
+        self.assertEqual(rail.scroll_offset, 49)
         self.assertEqual(rail.indicator.y() + 30, rail.strip.height() - 9)
         self.assertEqual(rail.position, rail.indicator.y())
         rail.resize(60, 645)

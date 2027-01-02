@@ -540,11 +540,12 @@ class PreferencesTests(unittest.TestCase):
 
     def test_identity_build_description_and_folder_metrics(self):
         from recorder.widgets import Action
+        from app import BUILD_NUMBER, VERSION
 
         self.addCleanup(self.app.setApplicationVersion, self.app.applicationVersion())
         self.addCleanup(self.app.setProperty, "buildNumber", self.app.property("buildNumber"))
-        self.app.setApplicationVersion("0.4.3")
-        self.app.setProperty("buildNumber", "28")
+        self.app.setApplicationVersion(VERSION)
+        self.app.setProperty("buildNumber", BUILD_NUMBER)
         self.stack.enter_context(patch.object(Path,"home",return_value=self.home))
         media = self.home / "Movies" / "DogSC"
         self.settings.setValue("recorder/folder",str(media / "项目"))
@@ -553,7 +554,7 @@ class PreferencesTests(unittest.TestCase):
         form = shell.settings_dialog
         for section in ("overview","about"):
             form.navigate(section)
-            label = next(l for l in form.page.findChildren(QLabel) if l.text()=="版本 0.4.3（28）")
+            label = next(l for l in form.page.findChildren(QLabel) if l.text()==f"版本 {VERSION}（{BUILD_NUMBER}）")
             self.assertEqual(label.width(),92 if section=="about" else 86)
             self.assertLess(label.fontMetrics().tightBoundingRect(label.text()).right(),label.width())
         form.navigate("general")
@@ -571,7 +572,7 @@ class PreferencesTests(unittest.TestCase):
         shell.set_appearance("language","en")
         form = shell.settings_dialog
         form.navigate("about")
-        self.assertIn("Version 0.4.3 (28)",[l.text() for l in form.page.findChildren(QLabel)])
+        self.assertIn(f"Version {VERSION} ({BUILD_NUMBER})",[l.text() for l in form.page.findChildren(QLabel)])
 
     def test_recording_privacy_and_folder(self):
         shell = self.shell()

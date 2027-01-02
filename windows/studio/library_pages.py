@@ -12,9 +12,9 @@ from ui_motion import Motion, reduced
 from .theme import col
 
 KEY = "editor.libraryPanel.page"
-TITLES = {"media": "素材", "titles": "标题", "captions": "字幕", "music": "声音", "assistant": "AI"}
+TITLES = {"media": "素材", "titles": "标题", "captions": "字幕", "stickers": "贴图", "music": "声音", "assistant": "AI"}
 PAGES = {name: key for key, name in TITLES.items()} | {"图层": "titles", "文本": "captions"}
-REFERENCES = ("shelf", "media", "clips", "sounds", "cues", "assistant_page")
+REFERENCES = ("shelf", "media", "clips", "sounds", "cues", "assistant_page", "ink_shelf")
 TRANSPARENT = Qt.WidgetAttribute.WA_TransparentForMouseEvents
 
 
@@ -122,6 +122,8 @@ class Page(QWidget):
         self.leave.stop()
         if self.key == "media":
             self.refs["shelf"].shutdown()
+        elif self.key == "stickers":
+            self.refs["ink_shelf"].cancel_import()
         elif self.key == "music":
             self.refs["sounds"].shutdown()
         elif self.key == "assistant":

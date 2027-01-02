@@ -19,12 +19,14 @@ import av
 import cv2
 
 from .audio import AudioMix, CLOCK, RATE
-from .cache_store import Cache, Profile, lease
+from .cache_store import Cache, Profile, lease, _block_sizes, _safe
 from .errors import EngineError, ExportCancelled, check_cancel
 from .export import _AudioWriter, _encode_frame, _streams
 from .media import VideoReader, image_as_array
 from .output import interval
 from .render import Renderer
+from .style import resolved_style
+from .sync import intervals
 from . import timeline_preview
 
 _LOG = logging.getLogger(__name__)
@@ -93,6 +95,79 @@ def preview_ranges(project, *, width=None, height=None, fps=None, cancel=None):
     return result
 
 
+def beauty_sections(project, profile):
+    """Protect camera tracking across cuts and the outgoing camera transition."""
+    result = []
+    tail, previous, fps = 0., None, float(profile.fps)
+    for clip in project.get("clips", ()):
+        if not clip.get("camera") or clip.get("hidden") or not clip.get("enabled", True):
+            continue
+        style = resolved_style(project, clip)
+        if not style["camera_visible"]:
+            tail = 0.
+            continue
+        for start, stop, source, scale in intervals(clip, "camera"):
+            if style.get("camera_beauty", 0) > 0 or style.get("camera_whitening", 0) > 0:
+                tail = stop + .36
+            end = min(stop, tail)
+            if start >= end:
+                continue
+            first = max(0, math.floor((start - profile.start) * fps))
+            last = min(profile.total, math.ceil((end - profile.start) * fps))
+            if first >= last:
+                continue
+            if (previous and previous[0] == clip["camera"] and source + scale / fps >= previous[1]
+                    and source <= previous[2] + .3):
+                first = min(first, previous[3])
+            if result and first <= result[-1][1]:
+                first = result.pop()[0]
+            result.append((first, last))
+            previous = clip["camera"], source, source + (end - start) * scale, last
+    return result
+
+
+def export_sections(cache, project, profile, cancel=None):
+    """Yield exact-frame parts with validated checkpoint prefixes and protected spans."""
+    folder = cache.folder("export")
+    candidates = {}
+    if _safe(folder):
+        for _, path, _, match in _block_sizes(folder):
+            check_cancel(cancel)
+            begin, end = (int(match.group(i)) for i in (1, 2))
+            candidates.setdefault(begin, {}).setdefault(end, set()).add(path)
+
+    def pieces(first, last):
+        while first < last:
+            check_cancel(cancel)
+            stop = min(last, (first // profile.step + 1) * profile.step)
+            whole = profile.block(first, stop-first)
+            ends = candidates.get(round(whole.begin * 1e6), {})
+            selected = whole
+            for end in sorted(ends, reverse=True):
+                if end > round(whole.end * 1e6):
+                    continue
+                final = round((end / 1e6 - profile.start) * float(profile.fps))
+                if not first < final <= stop:
+                    continue
+                part = profile.block(first, final-first)
+                path = cache.path(project, profile, part)
+                if path not in ends[end]:
+                    continue
+                with lease(path):
+                    if cache.valid(path, cancel=cancel):
+                        selected = part
+                        break
+            yield selected, True
+            first += selected.count
+
+    cursor = 0
+    for first, last in beauty_sections(project, profile):
+        yield from pieces(cursor, first)
+        yield profile.block(first, last - first), False
+        cursor = last
+    yield from pieces(cursor, profile.total)
+
+
 def _encode_block(temporary, renderer, profile, part, progress, cancel):
     folder, video, _ = _streams(temporary, profile.codec, profile.quality, profile.width,
                                 profile.height, profile.fps, False, profile.hardware,
@@ -104,8 +179,9 @@ def _encode_block(temporary, renderer, profile, part, progress, cancel):
             stamp = profile.start + float((part.first + i) / profile.fps)
             _encode_frame(folder, video, renderer, converter, stamp, profile.width,
                           profile.height, i, profile.fps)
-            if progress:
-                progress(i + 1)
+            if progress and progress(i + 1) is True and profile.kind == "export":
+                part = profile.block(part.first, i + 1)
+                break
         for packet in video.encode(None):
             check_cancel(cancel)
             folder.mux(packet)
@@ -116,25 +192,32 @@ def _encode_block(temporary, renderer, profile, part, progress, cancel):
         first = next(finished.demux(track), None)
         if first is None or not first.is_keyframe:
             raise _UnusableBlock("片段没有独立的首个关键帧。")
+    return part
 
 
 @contextmanager
-def _block(cache, renderer, profile, part, progress, cancel):
+def _block(cache, renderer, profile, part, progress, cancel, *, reusable=True):
     check_cancel(cancel)
     target = cache.path(renderer.project, profile, part)
     with lease(target):
-        if cache.valid(target, touch=True, cancel=cancel):
+        if reusable and cache.valid(target, touch=True, cancel=cancel):
             yield target, True
             return
     fd, name = mkstemp(dir=target.parent, prefix=".dogsc-", suffix=".part.mp4")
     os.close(fd)
     temporary = Path(name)
     try:
-        _encode_block(temporary, renderer, profile, part, progress, cancel)
+        encoded = _encode_block(temporary, renderer, profile, part, progress, cancel)
         check_cancel(cancel)
         if target != cache.path(renderer.project, profile, part):
             raise EngineError("准备期间素材发生了变化，请重新开始。")
-        if cache.commit(temporary, target, cancel=cancel):
+        if not reusable:
+            yield temporary, False
+        elif encoded is not None and encoded.count < part.count:
+            # The foreground export recomputes this key against its own snapshot.
+            cache.commit(temporary, cache.path(renderer.project, profile, encoded), cancel=cancel)
+            raise ExportCancelled()
+        elif cache.commit(temporary, target, cancel=cancel):
             with lease(target):
                 yield target, False
         elif profile.kind == "export":
@@ -334,6 +417,8 @@ def write_cached(project, path, start, end, width, height, rate, codec, quality,
         return False
     profile = Profile("export", width, height, rate, codec, quality, bool(hardware), start, end)
     check_cancel(cancel)
+    if beauty_sections(project, profile) == [(0, profile.total)]:
+        return False
     try:
         cache.setup("export")
         mix = AudioMix(project, start, end, cancel)
@@ -344,11 +429,11 @@ def write_cached(project, path, start, end, width, height, rate, codec, quality,
                                              options={"movflags": "+faststart",
                                                       "video_track_timescale": "90000"}))
             video = writer = expected = None
-            for part in profile.blocks():
+            for part, reusable in export_sections(cache, project, profile, cancel):
                 def advance(n):
                     if progress:
                         progress(.985 * (part.first + .99 * n) / total)
-                with _block(cache, renderer, profile, part, advance, cancel) as (piece, hit):
+                with _block(cache, renderer, profile, part, advance, cancel, reusable=reusable) as (piece, hit):
                     with av.open(str(piece), mode="r") as source:
                         track = source.streams.video[0]
                         if track.frames != part.count or track.width != width or track.height != height:

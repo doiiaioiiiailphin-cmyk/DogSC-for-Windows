@@ -5,6 +5,7 @@ fully mixed movie uses the same integrity checks, lease table and size budget.
 """
 from __future__ import annotations
 
+from concurrent.futures import wait
 from contextlib import ExitStack, contextmanager
 import ctypes
 from dataclasses import dataclass, field
@@ -25,8 +26,8 @@ from PySide6.QtWidgets import QApplication
 
 from engine import Renderer, export_video
 from engine.canvas_size import output_size
-from engine.cache import _block
-from engine.cache_store import Cache, Profile, _SCHEMA, _regular, _safe, _stable_key, lease
+from engine.cache import _block, beauty_sections, export_sections
+from engine.cache_store import Cache, Profile, _SCHEMA, _regular, _safe, _stable_key, lease, playback_sync
 from engine.errors import EngineError, ExportCancelled, check_cancel
 from engine.output import destination
 from engine.style import resolved_style
@@ -46,6 +47,10 @@ class _Unavailable(Exception):
 
 class _Full(Exception):
     pass
+
+
+class _Partial(Exception):
+    """Only sections requiring a continuous camera tracker remain."""
 
 
 def _on_ac():
@@ -166,6 +171,10 @@ def _movie(project, profile, cancel=None):
     fields = {key: project.get(key) for key in (
         "clips","effects","style","screen_effects","camera_motion","width","height",
         "duration","fps","muted_tracks","normalize","match_loudness","loudness")}
+    fields["clips"] = [item | {"sync": playback_sync(item)} if item.get("sync") else item
+                       for item in project.get("clips", ())]
+    if (project.get("style") or {}).get("match_loudness"):
+        fields["calibration"] = 2
     key = _stable_key((_MOVIE_FORMAT,_SCHEMA,profile,fields,dependencies))
     check_cancel(cancel)
     return folder / f"0-{round(profile.end*1e6)}-{key}.mp4"
@@ -199,8 +208,10 @@ def coverage_ranges(project, options, cancel=None):
             if _valid(cache, movie, profile, cancel, touch=False):
                 return [(profile.start,profile.end)], True
         result = []
-        for part in profile.blocks():
+        for part, reusable in export_sections(cache, project, profile, cancel):
             check_cancel(cancel)
+            if not reusable:
+                continue
             path = cache.path(project,profile,part)
             with lease(path):
                 if not cache.valid(path,cancel=cancel):
@@ -243,6 +254,7 @@ def _room(folder, amount=0):
 @dataclass
 class _Task:
     stop: threading.Event = field(default_factory=threading.Event)
+    checkpoint: threading.Event = field(default_factory=threading.Event)
     phase: str = "rendering"
     fraction: float = 0.
     committed: float = 0.
@@ -276,17 +288,20 @@ def _prepare(task, project, options):
                     return movie
             folder = cache.setup("export")
             _room(folder)
-            total = 0
+            total = completed = 0
             with Renderer(project) as renderer:
-                for part in profile.blocks():
+                for part, reusable in export_sections(cache, project, profile, task.cancel):
                     check_cancel(task.cancel)
+                    if not reusable:
+                        continue
                     def advance(n):
-                        task.frames = (part.first+n,profile.total)
-                        task.fraction = min(part.first+n,profile.total-.01)/profile.total
+                        task.frames = (n,profile.total)
+                        task.fraction = min(completed+n,profile.total-.01)/profile.total
                         task.rendering_range = (part.begin,min(part.end,part.begin+n/float(profile.fps)))
                         # Small cooperative yield even when a fast GPU is available.
                         if task.stop.wait(.002):
                             raise ExportCancelled()
+                        return task.checkpoint.is_set()
                     expected = cache.path(project,profile,part)
                     with _block(cache,renderer,profile,part,advance,task.cancel) as (piece, _):
                         if piece != expected:
@@ -295,11 +310,16 @@ def _prepare(task, project, options):
                         # cache we stop rather than cycling through our own blocks.
                         pins.enter_context(lease(piece))
                         total += piece.stat().st_size
-                    task.committed = task.fraction = (part.first+part.count)/profile.total
+                    completed += part.count
+                    task.committed = task.fraction = completed/profile.total
                     task.frames = None
                     task.rendering_range = None
+                    if task.checkpoint.is_set():
+                        raise ExportCancelled()
                     check_cancel(task.cancel)
                     _room(folder)
+            if completed < profile.total:
+                raise _Partial()
             if movie != _movie(project,profile,task.cancel):
                 raise _Unavailable()
             if total*2 > cache.limit:
@@ -385,6 +405,9 @@ def _copy(target, project, options, progress, cancel):
 
 
 def _busy(editor):
+    from .title_scenes import titles_busy
+    if titles_busy(editor):
+        return True
     host = editor.host
     if getattr(host,"busy",False) or getattr(host,"editor",editor) is not editor:
         return True
@@ -475,6 +498,26 @@ class BackgroundExport:
         if not self.ready:
             self.state = "busy"
 
+    def take_open_section(self):
+        """Transfer a running encoder before foreground export cancels idle work."""
+        job, future = self._job, self._future
+        if (not job or not future or job.stop.is_set() or job.phase != "rendering"
+                or job.frames is None or future.done()):
+            return None
+        job.checkpoint.set()
+        self._job = self._future = None
+
+        def finish(cancel):
+            # Wait on the foreground worker only. The UI stays responsive.
+            deadline = monotonic() + .5
+            try:
+                while not future.done() and (remaining := deadline - monotonic()) > 0:
+                    check_cancel(cancel)
+                    wait((future,), timeout=min(.025, remaining))
+            finally:
+                job.stop.set()
+        return finish
+
     def arm(self):
         """Showing export settings should not interrupt an existing writer."""
         if not self._closed and self._enabled:
@@ -510,7 +553,7 @@ class BackgroundExport:
             if not self._job.stop.is_set():
                 if self._job.phase != "checking":
                     self.state = self._job.phase
-                    self.progress = self._job.fraction
+                    self.progress = self._job.committed
             return
         job, future = self._job,self._future
         self._job = self._future = None
@@ -528,6 +571,10 @@ class BackgroundExport:
         except _Full:
             self.state = "full"
             self._due = monotonic()+60
+        except _Partial:
+            self.progress = job.committed
+            self.state = "partial"
+            self._armed = False
         except _Unavailable:
             self.state = "idle"
             self._armed = False
@@ -598,7 +645,7 @@ class BackgroundExport:
             if self._restore_pending and self._future is None and not _busy(editor):
                 self._restore_pending = False
                 snapshot = editor.render_doc()
-                if Path(snapshot["_cache"]["root"]) == self._root and not _beauty(snapshot):
+                if Path(snapshot["_cache"]["root"]) == self._root:
                     snapshot["hardware_encoding"] = hardware
                     self._job = _Task(phase="checking")
                     self._future = jobs.pool.submit(_restore,snapshot,options,self._job.stop.is_set)
@@ -621,11 +668,13 @@ class BackgroundExport:
             self.state = "disabled"
             self._armed = False
             return
-        if _beauty(snapshot):
-            self._armed = False
-            self.state = "beauty"
-            return
         snapshot["hardware_encoding"] = hardware
+        if _beauty(snapshot):
+            profile = _profile(snapshot, options)
+            if beauty_sections(snapshot, profile) == [(0, profile.total)]:
+                self._armed = False
+                self.state = "beauty"
+                return
         self._job = _Task()
         self._future = jobs.pool.submit(_prepare,self._job,snapshot,options)
         self.progress = 0.

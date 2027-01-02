@@ -15,7 +15,7 @@ from .document import clamp, finish, clip_at, track, project_for_render, frame_r
 from .crop_transport import CropTransport, scrub_time, timestamp
 from .jobs import Job, Preview, fingerprint
 from . import media
-from .storage import dimensions
+from .storage import dimensions, signature as file_signature
 from .timeline import pill
 from .timeline_markers import progress_ticks
 from .picking import Picking
@@ -888,6 +888,11 @@ class Monitor(QWidget):
                     "start",
                     "volume",
                     "muted",
+                    "inserted_id",
+                    "hidden",
+                    "enabled",
+                    "fade_in_audio",
+                    "fade_out_audio",
                     "camera",
                     "pointer",
                     "system_audio",
@@ -907,12 +912,13 @@ class Monitor(QWidget):
             for k, v in style.items()
             if k.endswith("_sounds")
         )
-        extra = [e for e in d["effects"] if e["type"] in ("video", "audio", "motion") and e.get("path") or e.get("soundtrack")]
+        extra = [e for e in d["effects"] if (e["type"] in ("video", "audio", "motion") and e.get("path"))
+                 or e.get("soundtrack") or e.get("audio_parts")]
         if interactions:
             extra.extend(e for e in d["effects"] if e["type"] in ("zoom", "tilt", "key"))
         if any(e.get("duck") for e in extra):
             extra.extend(
-                dict(start=e["start"], duration=e["duration"])
+                dict(start=e["start"], duration=e["duration"], enabled=e.get("enabled", True), hidden=e.get("hidden"))
                 for e in d["effects"]
                 if e["type"] == "subtitle"
             )
@@ -927,10 +933,11 @@ class Monitor(QWidget):
                 path=item.get(key)
                 if isinstance(path,(str,Path)) and path and path not in stats:
                     try:
-                        stats[path] = Path(path).stat().st_mtime_ns
+                        stats[str(path)] = file_signature(path)
                     except OSError:
                         pass
-        signature = fingerprint([audio, tracks, extra, stats, d.get("keys_managed")])
+        # A pre-0.4.5 WAV lacks per-source loudness calibration even for an identical project.
+        signature = fingerprint([audio, tracks, extra, stats, d.get("keys_managed"), "mix-0.4.5"])
         if signature == self.audio_key:
             return
         self.mix_generation += 1
@@ -1057,7 +1064,7 @@ class Monitor(QWidget):
             snapshot=without_appearance(snapshot)
         if not self.playing:
             self._last_pause = self._paused_selection()
-            snapshot = snapshot | {"_paused_selection": self._last_pause}
+            snapshot = snapshot | {"_paused_selection": self._last_pause, "_scrubbing": self.scrubbing}
         self.preview.submit(
             snapshot,
             t,
@@ -1119,6 +1126,9 @@ class Monitor(QWidget):
         if not self.scrubbing:
             return
         self.scrubbing = False
+        timeline = getattr(self.window(), "timeline", None)
+        if timeline is not None:
+            timeline.update()
         if self.closed:
             return
         self.canvas.skimming = False

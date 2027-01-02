@@ -20,7 +20,8 @@ from .theme import tr
 
 VISUAL_TYPES=("video","image","motion","text")
 _FIELDS=("source_width","source_height","has_audio","audio_parts","audio_group","cameraSlot",
-         "soundtrack","html_path","source_html","elementEdits","properties","capture_fps","camera_only","source_kind")
+         "soundtrack","html_path","source_html","elementEdits","properties","capture_fps","camera_only","source_kind",
+         "media_rotation","title_scene_id","html_name","html_duration","html_fps","html_size")
 _ORDER={"videoClips":"layer","animationClips":"layer","stickerClips":"layer","audioClips":"lane"}
 _TIMED=("mosaicClips","subtitleCues",*_ORDER)
 
@@ -43,7 +44,7 @@ def _locked_values(timeline,key):
             for entry in timeline.get(name,()):
                 if lane is not None and entry.get("layerIndex",0)!=lane:
                     continue
-                if (entry.get("titleCard") is not None)==(group in ("text","titles")):
+                if (entry.get("titleCard") is not None or entry.get("titleSceneID") is not None)==(group in ("text","titles")):
                     yield entry
         return [list(matching(name)) for name in ("stickerClips","videoClips","animationClips")]
     if group in ("audio","music","sound","voiceover"):
@@ -241,7 +242,9 @@ class Projection:
             if original:=source.get("overlay_origin"):
                 item=deepcopy(original)|{k:item[k] for k in ("start","duration","speed","in","layer","volume",
                          "path","html_path","source_html","properties","elementEdits","soundtrack","audio_parts",
-                         "audio_group","cameraSlot") if k in item}
+                         "audio_group","cameraSlot","media_rotation","title_scene_id") if k in item}
+                if not row.get("mediaRotation"):
+                    item.pop("media_rotation",None)
             item["id"]=key if uuid_for(source["id"])!=key else source["id"]
             item["main_origin"]=deepcopy({k:v for k,v in source.items() if k!="overlay_origin"})
             for name in ("source_width","source_height","has_audio","capture_fps"):
@@ -303,6 +306,7 @@ class Projection:
             clip.update(deepcopy(source))
             clip.pop("markers",None)
             clip.pop("type",None)
+            clip.pop("media_rotation",None)
         clip["id"]=item["id"]
         if media:
             clip.update(inserted_id=media.get("markerOriginID",item["id"]),inserted_name=media["name"],

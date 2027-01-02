@@ -9,9 +9,11 @@ from functools import lru_cache
 import json
 import math
 from pathlib import Path
+from weakref import ref
 from zipfile import ZipFile
 from PySide6.QtCore import QAbstractAnimation, QCoreApplication
 from PySide6.QtGui import QImage, QPainterPath
+from shiboken6 import isValid
 
 ASSET=Path(__file__).with_name("ui_motion.zip")
 ALIASES={"micro":"contact","hover":"contact","lift":"standard","panel":"standard",
@@ -169,25 +171,50 @@ class SwitchFilm(QAbstractAnimation):
         self.button=button
         self.registry=registry
         self.key=key
+        self.track=button.isChecked()
         self.button.toggled.connect(self.play)
-        if registry is not None and key in registry:
-            from time import monotonic
-            state,began=registry[key]
-            elapsed=int((monotonic()-began)*1000)
-            if 0<=elapsed<self.duration() and state==button.isChecked() and not reduced():
-                self.start()
-                self.setCurrentTime(elapsed)
-            else:registry.pop(key,None)
+        if registry is None:return
+        marker=self._marker=ref(self)
+
+        def forget():
+            if registry.get(key) is marker:
+                registry.pop(key,None)
+
+        self.destroyed.connect(forget)
+        self.finished.connect(forget)
+        previous=registry.get(key)
+        prior=previous() if previous else None
+        if (prior is not None and isValid(prior) and prior.state()!=self.State.Stopped
+                and prior.button.isChecked()==button.isChecked() and not reduced()):
+            # Widget construction can exceed the entire film duration. The
+            # previously painted clock is the only time the user has seen.
+            self.track=prior.track
+            self.setDirection(prior.direction())
+            registry[key]=marker
+            self.start()
+            self.setCurrentTime(prior.currentTime())
 
     def duration(self):
         return math.ceil(1000*max(_switch_times(t,self.button.devicePixelRatioF()>1)[1][-1] for t in (True,False)))
 
     def play(self,state):
-        from time import monotonic
-        self.stop()
-        if not self.button.isVisible() or reduced():return
+        if not self.button.isVisible() or reduced():
+            self.stop()
+            return
+        if self.state()!=self.State.Stopped:
+            # Preserve the visible thumb on a second tap. Rewind the same
+            # sampled strip instead of jumping to the opposite endpoint.
+            if state!=self.track and not self.currentTime():
+                self.stop()
+            else:
+                self.setDirection(self.Direction.Forward if state==self.track else self.Direction.Backward)
+                if self.state()==self.State.Paused:
+                    self.resume()
+            return
+        self.track=state
+        self.setDirection(self.Direction.Forward)
         if self.registry is not None:
-            self.registry[self.key]=(bool(state),monotonic())
+            self.registry[self.key]=self._marker
         self.start()
 
     def updateCurrentTime(self,ms):
@@ -196,8 +223,8 @@ class SwitchFilm(QAbstractAnimation):
     def frame(self,dark,hovered=False,pressed=False):
         from bisect import bisect_right
         state=self.button.isChecked()
-        if self.state()==QAbstractAnimation.State.Running and not reduced() and not pressed:
+        if self.state()!=self.State.Stopped and not reduced():
             folder,times=_switch_times(bool(dark),self.button.devicePixelRatioF()>1)
             index=max(0,bisect_right(times,self.currentTime()/1000.)-1)
-            return _switch_slice(folder,index,int(not state)+2*int(hovered))
+            return _switch_slice(folder,index,int(not self.track)+2*int(hovered))
         return plate(f"toggle-{int(state)}-{int(hovered)}-{int(pressed)}",dark,self.button.devicePixelRatioF())

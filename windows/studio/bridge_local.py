@@ -215,6 +215,14 @@ TOOL_STEPS = {
     "motion3d_add": ("motion3d.add", "正在添加 3D 运镜", "Adding a 3D move"),
     "highlight_add": ("highlight.add", "正在添加画面标注", "Adding a highlight"),
     "zoom_add": ("zoom.add", "正在添加缩放", "Adding a zoom"),
+    "sticker_list": ("sticker.list", "正在查看贴图库", "Browsing stickers"),
+    "title_list": ("title.list", "正在查看标题", "Browsing titles"),
+    "title_read": ("title.read", "正在读取标题", "Reading title"),
+    "title_create": ("title.create", "正在制作标题", "Creating title"),
+    "title_place": ("title.place", "正在放置标题", "Placing title"),
+    "video_export": ("video.export", "正在导出视频", "Exporting video"),
+    "video_export_status": ("video.exportStatus", "正在查看导出进度", "Checking export"),
+    "video_export_cancel": ("video.exportCancel", "正在取消导出", "Cancelling export"),
     "timeline_add_sticker": ("timeline.addSticker", "正在放置素材", "Placing media"),
 }
 

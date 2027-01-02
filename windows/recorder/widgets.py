@@ -201,6 +201,39 @@ def key_press(event, *keys):
     return event.key() in keys and not event.isAutoRepeat()
 
 
+def _over_fullscreen(window):
+    """Avoid leaving a full-screen app on the monitor hosting the recorder."""
+    if QGuiApplication.platformName() != "windows":
+        return False
+    import ctypes as ct
+    from ctypes import wintypes as wt
+    import os
+
+    class MonitorInfo(ct.Structure):
+        _fields_ = [("size", wt.DWORD), ("monitor", wt.RECT), ("work", wt.RECT), ("flags", wt.DWORD)]
+
+    user = ct.WinDLL("user32")
+    user.GetForegroundWindow.restype = wt.HWND
+    user.GetShellWindow.restype = wt.HWND
+    user.MonitorFromWindow.restype = wt.HANDLE
+    hwnd = wt.HWND(user.GetForegroundWindow())
+    pid = wt.DWORD()
+    if (not hwnd or not user.GetWindowThreadProcessId(hwnd, ct.byref(pid)) or pid.value == os.getpid()
+            or user.IsIconic(hwnd) or hwnd.value == user.GetShellWindow()):
+        return False
+    handle = user.MonitorFromWindow(hwnd, 2)
+    if not handle or handle != user.MonitorFromWindow(wt.HWND(int(window.winId())), 2):
+        return False
+    info, client, origin = MonitorInfo(), wt.RECT(), wt.POINT()
+    info.size = ct.sizeof(info)
+    if not (user.GetMonitorInfoW(wt.HANDLE(handle), ct.byref(info)) and
+            user.GetClientRect(hwnd, ct.byref(client)) and user.ClientToScreen(hwnd, ct.byref(origin))):
+        return False
+    rect = info.monitor
+    return (origin.x <= rect.left and origin.y <= rect.top and
+            origin.x + client.right >= rect.right and origin.y + client.bottom >= rect.bottom)
+
+
 class Surface(QWidget):
     """A measured card and transparent outsets so the shadow doesn't change layout."""
     moved = Signal()
@@ -252,7 +285,14 @@ class Surface(QWidget):
         x = (center if center is not None else target.center().x()+.5) - w / 2
         self.place(within(x, y, w, h, work, margin))
 
+    def allows_activation(self):
+        if self in (getattr(self.shell, "bar", None), getattr(self.shell, "review", None),
+                    getattr(self.shell, "settings_dialog", None)):
+            return not _over_fullscreen(self)
+        return True
+
     def present(self, activate=False):
+        activate = activate and self.allows_activation()
         self.setAttribute(WA.WA_ShowWithoutActivating, not activate)
         enter = (self.dissolve and not self.c.reduced and not self.isVisible()
                  and not self.shell.intro and not self.isMinimized() and not self.isFullScreen())

@@ -11,6 +11,7 @@ from . import lens_inspector as lens
 from .lens_edits import Target,summary
 from .cursor_inspector import disclosure
 from .inspector_cards import segments
+from .inspector_tabs import change, replace_body
 from .theme import ink,button,tool,icon,label,col,row,tr,panel,line
 from .measurements import data,identify,measured,token
 from .movement_views import (METRIC,MODES,MovementShelf,Stage,focus_map,compact,reference)
@@ -107,14 +108,22 @@ def home(ui):
     form=ui.form
     form.setSpacing(0)
     form.setContentsMargins(16,4,16,18)
-    mode=getattr(ui,"motion_mode","zoom")
+    ui.motion_mode=getattr(ui,"motion_mode","zoom")
     def set_mode(key):
-        if key==mode:return
-        ui.motion_mode=key
-        reload(ui)
-    selector=ui.inputs["motion_type"]=segments([("zoom","缩放","scope"),("tilt","屏幕 3D","cube.transparent")],mode,set_mode,ui)
+        if key==ui.motion_mode:return
+        with change(ui,selector,below=True):
+            ui.motion_mode=key
+            replace_body(ui,keep,{"motion_type":selector},lambda:_motion_body(ui))
+    selector=ui.inputs["motion_type"]=segments([("zoom","缩放","scope"),("tilt","屏幕 3D","cube.transparent")],ui.motion_mode,set_mode,ui)
     form.addWidget(selector)
     form.addSpacing(10)
+    keep=form.count()
+    _motion_body(ui)
+
+
+def _motion_body(ui):
+    form=ui.form
+    mode=ui.motion_mode
     if mode=="zoom":
         ui.stage=ui.inputs["shelf"]=MovementShelf(ui)
         form.addWidget(ui.stage)
@@ -192,10 +201,21 @@ def shot_page(ui):
     tab=getattr(ui,"shot_page","framing")
     if tab not in tabnames:tab="framing"
     ui.shot_page=tab
+    if not hasattr(ui,"_shot_offsets"):
+        ui._shot_offsets={}
     def choose(t):
-        if tab!=t:
-            ui.shot_page=t
-            reload(ui)
+        if ui.shot_page!=t:
+            with change(ui,group):
+                positions=ui._shot_offsets
+                positions[kind,ui.shot_page]=ui.viewport.verticalScrollBar().value()
+                ui.shot_page=t
+                ui.compare_button.hide()
+                ui.compare_button.setChecked(False)
+                ui.compare_gap.changeSize(0,0)
+                ui.header_layout.invalidate()
+                ui.stage=None
+                replace_body(ui,0,{"motion_pages":group},lambda:_shot_body(ui,ordered,video),
+                             offset=positions.get((kind,t),0))
     tabs=ui.shot_bar=panel()
     tabs.setFixedHeight(46)
     group=ui.inputs["motion_pages"]=segments([(k,v,"") for k,v in tabnames.items()],tab,choose,ui)
@@ -203,6 +223,13 @@ def shot_page(ui):
     col(tabs,margin=(16,8,16,8)).addWidget(group)
     ui.layout().insertWidget(ui.layout().indexOf(ui.viewport),tabs)
     tabs.show()
+    _shot_body(ui,ordered,video)
+
+
+def _shot_body(ui,ordered,video):
+    item=ui.item
+    kind=item["type"]
+    tab=ui.shot_page
     if tab=="effects":
         lens.controls(ui,"shot")
         return

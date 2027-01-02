@@ -87,6 +87,8 @@ def slot(value):
 
 def read_motion(pkg, item, effect, filename):
     """Attach the source even if the legacy project has no rendered movie."""
+    if isinstance(item.get("titleSceneID"), str):
+        effect["title_scene_id"] = item["titleSceneID"]
     suffix = Path(str(filename)).suffix.lower()
     retired = suffix in (".riv", ".dmotion")
     source = pkg.asset(filename)

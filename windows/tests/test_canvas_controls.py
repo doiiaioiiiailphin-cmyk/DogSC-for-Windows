@@ -379,6 +379,19 @@ class CanvasGestures(unittest.TestCase):
         self.assertGreater(self.doc.data["style"]["x"],.5)
         self.assertLess(self.doc.data["style"]["y"],.5)
 
+    def test_rotated_zoom_and_source_mask_follow_display_axes(self):
+        source=self.doc.data["clips"][0]
+        source["media_rotation"]=dict(quarterTurns=1,adjustment=0.)
+        zoom=self.add("zoom",automatic=False)
+        self.drag(self.controls.shape().puck,24,0,kind="puck")
+        self.assertAlmostEqual(zoom["x"],.5,places=5)
+        self.assertLess(zoom["y"],.5)
+        mask=self.add("blur",space="source",w=.22,h=.18,radius=20.)
+        s=self.controls.shape()
+        self.drag(s.path.boundingRect().center(),22,0,kind="body")
+        self.assertLess(mask["y"],.5)
+        self.assertAlmostEqual(mask["x"],.5,delta=.002)
+
     def test_projected_mask_resize_and_move(self):
         self.add(pitch=8.,yaw=-14.,roll=17.)
         item = self.add("blur",space="source",w=.28,h=.18,radius=20.)
@@ -461,6 +474,7 @@ class CanvasGestures(unittest.TestCase):
         doc.position = .6
         doc._signal("打开")
         doc.split(1.2)
+        doc.data["clips"][1]["media_rotation"]=dict(quarterTurns=1,adjustment=7.5)
         movement = self.add(pitch=-6.,yaw=3.,roll=7.)
         self.drag(self.controls.shape().puck,-37,31)
         self.drag(self.controls.shape().handle,29,12)

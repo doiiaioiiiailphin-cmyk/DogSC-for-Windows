@@ -385,7 +385,9 @@ class ShelfTests(unittest.TestCase):
         finally:
             source.close()
 
-    def test_titles_creation_seek_and_clip_sort(self):
+    def test_titles_creation_seek_and_scene_folders(self):
+        from studio.title_shelf import MINE,SceneTile
+        from studio.title_design import FOLDERS
         self.w.switch("titles")
         app.processEvents()
         cards = [tile for tile in self.w.library.findChildren(TitleTile) if tile.isVisible()]
@@ -405,26 +407,28 @@ class ShelfTests(unittest.TestCase):
         timeline._toggle_folded("layers")
         self.assertTrue(any(r.more==1 for r in timeline._layout_rows()))
         timeline._toggle_folded("layers")
-        first = next(iter(self.w.library.clips.rows.values()))
-        first.click()
-        self.assertNotIn("layers",timeline.folded)
-        self.assertTrue(timeline._all_layers)
-        self.assertEqual(self.doc.selection, [first.key])
+        shelf=self.w.library.title_shelf
+        self.assertEqual(list(shelf.sections),[MINE,*FOLDERS])
+        self.assertIsNone(shelf.active)
+        view=shelf.view
+        for folder,keys in FOLDERS.items():
+            head,wrap,slot=shelf.sections[folder]
+            head.click()
+            self.assertTrue(until(lambda:not shelf.changes and shelf.active==folder))
+            self.assertEqual([t.scene for t in wrap.findChildren(SceneTile)],keys)
+            self.assertTrue(all(t.spec()=={"title_scene_id":t.scene} for t in wrap.findChildren(SceneTile)))
+            self.assertTrue(all(not w.height() for _,w,_ in shelf.sections.values() if w is not wrap))
+            self.assertTrue(until(lambda:view.verticalScrollBar().maximum()>0))
+            self.assertGreaterEqual(wrap.height(),wrap.findChild(SceneTile).height())
+        head.click()
+        self.assertTrue(until(lambda:not shelf.changes and not shelf.active))
+        self.assertEqual(wrap.height(),0)
+        shelf.sections[MINE][0].click()
+        self.assertTrue(until(lambda:not shelf.changes and shelf.save_selection.isVisible()))
+        self.doc.choose()
+        shelf.sync()
+        self.assertFalse(shelf.save_selection.isVisible())
         self.assertEqual(len(self.doc.undo_stack),4)
-        self.doc.choose(next(reversed(self.w.library.clips.rows)))
-        with self.doc.edit("sort"):
-            self.doc.selected()[0]["start"] = .05
-        rows = list(self.w.library.clips.rows.values())
-        actual = [self.doc.lookup(row.key)["start"] for row in rows]
-        self.assertEqual(actual, sorted(actual))
-        view = self.w.library.body.itemAt(0).widget()
-        self.assertTrue(until(lambda: view.verticalScrollBar().maximum() > 0))
-        self.assertEqual([b.y() - a.y() for a, b in zip(rows, rows[1:])], [51] * 3)
-        self.assertEqual([button.height() for button in rows], [48] * 4)
-        view.ensureWidgetVisible(rows[-1])
-        self.assertTrue(rows[-1].visibleRegion().contains(rows[-1].rect().center()))
-        QTest.mouseClick(rows[-1], Qt.MouseButton.LeftButton)
-        self.assertEqual(self.doc.selection, [rows[-1].key])
 
     def test_shelf_reveals_only_related_hidden_tracks_and_preserves_undo(self):
         self.doc.data["hidden"] = ["text", "sticker", "motion", "subtitle", "sound", "voiceover", "music"]

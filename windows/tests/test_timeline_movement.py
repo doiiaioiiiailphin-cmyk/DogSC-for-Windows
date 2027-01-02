@@ -641,7 +641,7 @@ class TimelineCommandTests(unittest.TestCase):
                 if sheet:sheet.reject()
                 return
             sheet.select_all.click()
-            sheet.fields[1][0].click()
+            next(field for field, keys in sheet.fields if "光标样式与运动" in keys).click()
             selected.extend(sheet.selected())
             QTest.keyClick(sheet,Qt.Key.Key_Return)
         try:

@@ -31,16 +31,17 @@ def write_sound(item):
     sound = item.get("soundtrack")
     if not isinstance(sound, dict) or not sound.get("path") or "audio_parts" in item:
         return None
-    gain = 0. if item.get("muted") or sound.get("muted") else (
+    gain = (
         number(sound.get("volume"), 1., 0., 3.) * number(item.get("volume"), 1., 0., 3.))
     return dict(path=relative(sound["path"]), volume=min(3., gain),
+                isMuted=bool(item.get("muted") or sound.get("muted")),
                 fadeIn=number(sound.get("fade_in"), 0., 0.), fadeOut=number(sound.get("fade_out"), 0., 0.))
 
 
 def read_sound(pkg, spec):
     if not spec or not (path := pkg.asset(spec.get("path"))):
         return None
-    return dict(path=path, volume=number(spec.get("volume"), 1., 0., 3.),
+    return dict(path=path, volume=number(spec.get("volume"), 1., 0., 3.), muted=bool(spec.get("isMuted")),
                 fade_in=number(spec.get("fadeIn"), 0., 0.), fade_out=number(spec.get("fadeOut"), 0., 0.))
 
 

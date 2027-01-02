@@ -1,4 +1,4 @@
-"""DogSC v0.4.3 EditorRecordingDropPreview and EditorTimelineDropPresentation.
+"""DogSC EditorRecordingDropPreview and EditorTimelineDropPresentation.
 
 Only the local drag has a projection. It never changes the document, playhead,
 track visibility preferences, or the sampled clock on either side of a cut.
@@ -80,6 +80,9 @@ class Item:
     marks:tuple|None=None
     peaks:object=()
     local:bool=False
+    poster:QImage|None=None
+    main:bool=False
+    title_lane:bool=False
 
     def label(self,seconds=None):
         if seconds is None:seconds=self.duration
@@ -94,7 +97,26 @@ def describe(timeline,payload,source):
     if kind=="movement":
         return Item(kind,tr({"push":"缓推","pull":"拉远","hold":"定格放大"}[value]))
     if kind=="title":
-        return Item(kind,value.text(),3.)
+        from .ink_shelf import StickerTile
+        if isinstance(value,StickerTile):
+            record=value.item
+            if "design" in record:
+                from engine.ink import thumbnail as ink_thumbnail
+                poster=ink_thumbnail(record["design"],record["width"],192)
+            else:
+                poster=record.get("thumb")
+                if poster is None:
+                    from PySide6.QtGui import QImageReader
+                    reader=QImageReader(record["path"])
+                    reader.setScaledSize(reader.size().scaled(192,192,Qt.AspectRatioMode.KeepAspectRatio))
+                    poster=reader.read()
+            return Item("sticker",record["title"],3.,poster=poster)
+        if hasattr(value,"title_duration"):
+            scene=value.scene
+            poster=value.shelf.posters.get(scene or value.entry["digest"])
+            return Item("titleScene" if scene else "titleTemplate",value.text(),value.title_duration,
+                        poster=poster,main=value.main,title_lane=bool(scene or value.entry["titleLane"]))
+        return Item(kind,value.text(),3.,title_lane=True)
     if not isinstance(source,(MediaList,SoundTile)):
         # EditorMediaDrag.previewItem exposes no guessed path, duration or
         # title for a native file-manager drag. Only the audio type survives.
@@ -126,6 +148,21 @@ def describe(timeline,payload,source):
     return item
 
 
+def title_time(doc, tile, target, at):
+    """Match EditorTimelineMediaDrop's overlay-only rules before drawing a gap."""
+    from .ink_shelf import StickerTile
+    if isinstance(tile,StickerTile):
+        return clamp(at,0.,max(0.,doc.duration-.25))
+    if not hasattr(tile,"title_duration"):
+        return at
+    if target=="screen" and tile.main:
+        from .timeline_drop import insertion_time
+        return insertion_time(doc,at)
+    if tile.entry and tile.main and not tile.entry["singleDesign"]:
+        return None
+    return clamp(at,0.,max(0.,doc.duration-tile.title_duration))
+
+
 class Incoming:
     def __init__(self,timeline):
         self.tl=timeline
@@ -143,7 +180,8 @@ class Incoming:
 
     @property
     def visual(self):
-        return bool(self.item and self.item.kind in ("title","image","video","recording","animation","file"))
+        return bool(self.item and self.item.kind in ("title","titleScene","titleTemplate","sticker",
+                                                     "image","video","recording","animation","file"))
 
     def begin(self,payload,source):
         self.end()
@@ -217,8 +255,9 @@ class Incoming:
             if self.audio_lane!=candidate:
                 self.audio_lane=candidate
                 self.lift.play(start=0.)
-        elif self.target=="screen" and item.kind not in ("title","movement"):
-            self.gap=InsertionGap.make(t,at,item.duration,item.kind=="recording")
+        elif self.target=="screen" and item.kind not in ("title","movement","sticker"):
+            if item.kind not in ("titleScene","titleTemplate") or item.main:
+                self.gap=InsertionGap.make(t,at,item.duration,item.main or item.kind=="recording")
 
     def reveal(self,space):
         if self.audio_lane is None:return
@@ -240,7 +279,7 @@ class Incoming:
         if not self.item or not self.target or t.drag_line is None:return
         from .timeline_drop import lane_number
         layer=lane_number(self.target,"layer")
-        title=self.item.kind=="title"
+        title=self.item.kind=="title" or self.item.title_lane
         matches=[]
         for row,(_,rect) in zip(t._projected,t.track_rects):
             if row.packed:continue
@@ -274,7 +313,7 @@ class Incoming:
             else:
                 height=clamp(box.height()-6,1.,36.)
                 duration=self.item.duration
-                if self.audio:
+                if self.audio or self.item.kind in ("sticker","titleScene"):
                     duration=min(duration or t.duration,t.duration-t.drag_line)
                 if duration:
                     width=min(max(1.,right-x),max(1.,duration*t.pps))
@@ -301,6 +340,8 @@ class Incoming:
             mask=QTransform().translate(r.x(),r.y()).scale(scale,scale).map(edge)
             p.setClipPath(mask,Qt.ClipOperation.IntersectClip)
             p.fillRect(r,QColor(ink.action))
+            if isinstance(item.poster,QImage) and not item.poster.isNull():
+                thumbnail(p,r,item.poster)
             if item.local and item.kind in ("image","video","recording"):
                 image=self.tl.samples.get(item.path,0.,320,200)
                 if isinstance(image,QImage) and not image.isNull():
@@ -321,7 +362,7 @@ class Incoming:
                 tag=QRectF(r.left()+6,r.center().y()-9.5,width,19)
                 pill(p,tag,tone("black",.58),5)
                 kind={"audio":"music","video":"pictureTrack","recording":"pictureTrack",
-                      "animation":"spark"}.get(item.kind,"picture")
+                      "animation":"spark","titleScene":"spark","titleTemplate":"spark"}.get(item.kind,"picture")
                 glyph(p,"timeline."+kind,QRectF(tag.left()+6,tag.center().y()-6,12,12),"white")
                 p.setPen(QColor("white"))
                 p.drawText(tag.adjusted(23,0,-6,0),LEFT,name)

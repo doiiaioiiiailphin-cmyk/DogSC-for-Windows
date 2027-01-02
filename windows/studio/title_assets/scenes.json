@@ -1,0 +1,813 @@
+{
+  "folders": {
+    "动态标题": [
+      "opening",
+      "typewriter",
+      "comic"
+    ],
+    "人物与地点": [
+      "profile",
+      "locationTag"
+    ],
+    "场景与转场": [
+      "chapter",
+      "bars",
+      "interference",
+      "blackout",
+      "countdown",
+      "ending"
+    ],
+    "接梗反应": [
+      "puzzled",
+      "insolent",
+      "notSure",
+      "stuck",
+      "caw",
+      "rolling",
+      "rewind",
+      "clowned"
+    ],
+    "叠甲声明": [
+      "shieldUp",
+      "placard",
+      "notice",
+      "disclaim"
+    ],
+    "观众互动": [
+      "holdThree",
+      "tapThree",
+      "thumbUp",
+      "twoCoins",
+      "keepIt",
+      "followMe"
+    ],
+    "时间跳切": [
+      "moment",
+      "flipTime",
+      "later"
+    ]
+  },
+  "scenes": {
+    "opening": {
+      "name": "山野片名",
+      "duration": 4.0,
+      "poster": 2.16,
+      "sound": "山风、铅笔划线",
+      "fields": [
+        {
+          "name": "片名",
+          "sample": "去山那边",
+          "limit": 6,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "副标题",
+          "sample": "Beyond the Ridge",
+          "limit": 26,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "系列名",
+          "sample": "山野手记",
+          "limit": 7,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "期数",
+          "sample": "01",
+          "limit": 4,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Scenery",
+      "overlay": true
+    },
+    "typewriter": {
+      "name": "逐字敲入",
+      "duration": 3.6,
+      "poster": 2.73,
+      "sound": "机械打字机、回车",
+      "fields": [
+        {
+          "name": "内容",
+          "sample": "它说，五分钟就到。",
+          "limit": 15,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Scenery",
+      "overlay": true
+    },
+    "comic": {
+      "name": "弹跳大字",
+      "duration": 2.6,
+      "poster": 1.45,
+      "sound": "弹簧、橡皮鼓点",
+      "fields": [
+        {
+          "name": "内容",
+          "sample": "还没到？！",
+          "limit": 7,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Scenery",
+      "overlay": true
+    },
+    "profile": {
+      "name": "人物名条",
+      "duration": 3.5,
+      "poster": 1.83,
+      "sound": "滑入、落位轻响",
+      "fields": [
+        {
+          "name": "姓名",
+          "sample": "阿白",
+          "limit": 7,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "身份",
+          "sample": "本次领队  /  4 岁",
+          "limit": 18,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Scenery",
+      "overlay": true
+    },
+    "locationTag": {
+      "name": "地点标记",
+      "duration": 3.5,
+      "poster": 1.76,
+      "sound": "定位脉冲、刻度转动",
+      "fields": [
+        {
+          "name": "地点",
+          "sample": "风口营地",
+          "limit": 8,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "描述",
+          "sample": "海拔 2,860 米",
+          "limit": 16,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Scenery",
+      "overlay": true
+    },
+    "chapter": {
+      "name": "章节转场",
+      "duration": 3.6,
+      "poster": 1.94,
+      "sound": "纸张铺开、印章落下",
+      "fields": [
+        {
+          "name": "章节名",
+          "sample": "寻找信号",
+          "limit": 7,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "章节编号",
+          "sample": "02",
+          "limit": 2,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "章节标记",
+          "sample": "CHAPTER",
+          "limit": 13,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Scenery",
+      "overlay": false
+    },
+    "bars": {
+      "name": "电视彩条",
+      "duration": 0.8,
+      "poster": 0.33,
+      "sound": "短哔声、磁带底噪",
+      "fields": [
+        {
+          "name": "附加文字",
+          "sample": "",
+          "limit": 18,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Scenery",
+      "overlay": false
+    },
+    "interference": {
+      "name": "信号中断",
+      "duration": 1.8,
+      "poster": 1.01,
+      "sound": "电视雪花、失真杂音",
+      "fields": [
+        {
+          "name": "提示文字",
+          "sample": "信号中断",
+          "limit": 8,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "副标题",
+          "sample": "NO SIGNAL",
+          "limit": 14,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Scenery",
+      "overlay": false
+    },
+    "blackout": {
+      "name": "过黑场",
+      "duration": 2.2,
+      "poster": 1.14,
+      "sound": "轻风转场",
+      "fields": [
+        {
+          "name": "附加文字",
+          "sample": "",
+          "limit": 18,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Scenery",
+      "overlay": false
+    },
+    "countdown": {
+      "name": "胶片倒数",
+      "duration": 3.3,
+      "poster": 0.64,
+      "sound": "放映机、倒数提示音",
+      "fields": [
+        {
+          "name": "第一拍",
+          "sample": "3",
+          "limit": 3,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "第二拍",
+          "sample": "2",
+          "limit": 3,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "第三拍",
+          "sample": "1",
+          "limit": 3,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Scenery",
+      "overlay": false
+    },
+    "ending": {
+      "name": "拍立得片尾",
+      "duration": 4.0,
+      "poster": 2.82,
+      "sound": "相机快门、相纸出片",
+      "fields": [
+        {
+          "name": "结束语",
+          "sample": "下次，换我带路。",
+          "limit": 13,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "署名",
+          "sample": "领队  阿白    /    摄影  老狗",
+          "limit": 24,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "片尾标记",
+          "sample": "THE END",
+          "limit": 13,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "照片编号",
+          "sample": "TRAIL NO. 01",
+          "limit": 18,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Scenery",
+      "overlay": false
+    },
+    "puzzled": {
+      "name": "满头问号",
+      "duration": 1.2,
+      "poster": 0.76,
+      "sound": "弹簧拐弯、两声轻弹",
+      "fields": [
+        {
+          "name": "符号",
+          "sample": "?",
+          "limit": 1,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Reactions",
+      "overlay": false
+    },
+    "insolent": {
+      "name": "大胆",
+      "duration": 1.0,
+      "poster": 0.55,
+      "sound": "惊堂木、锣声",
+      "fields": [
+        {
+          "name": "大字",
+          "sample": "大胆",
+          "limit": 4,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Reactions",
+      "overlay": false
+    },
+    "notSure": {
+      "name": "你认真的？",
+      "duration": 1.6,
+      "poster": 1.14,
+      "sound": "唱片急停、眨眼",
+      "fields": [
+        {
+          "name": "反问",
+          "sample": "你认真的？",
+          "limit": 10,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Reactions",
+      "overlay": false
+    },
+    "stuck": {
+      "name": "当场宕机",
+      "duration": 1.7,
+      "poster": 1.24,
+      "sound": "进度卡住、报错",
+      "fields": [
+        {
+          "name": "进度提示",
+          "sample": "正在理解…",
+          "limit": 10,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "加载提示",
+          "sample": "正在努力加载",
+          "limit": 12,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "错误提示",
+          "sample": "没有响应",
+          "limit": 12,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "窗口标题",
+          "sample": "SYSTEM  /  01",
+          "limit": 18,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Reactions",
+      "overlay": false
+    },
+    "caw": {
+      "name": "冷场乌鸦",
+      "duration": 1.9,
+      "poster": 1.1,
+      "sound": "两声鸦叫、掠过",
+      "fields": [
+        {
+          "name": "附加文字",
+          "sample": "",
+          "limit": 16,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Reactions",
+      "overlay": false
+    },
+    "rolling": {
+      "name": "笑不活了",
+      "duration": 1.35,
+      "poster": 0.86,
+      "sound": "橡皮挤压、连环弹响",
+      "fields": [
+        {
+          "name": "背景大字",
+          "sample": "哈哈",
+          "limit": 4,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Reactions",
+      "overlay": false
+    },
+    "rewind": {
+      "name": "撤回一下",
+      "duration": 1.45,
+      "poster": 0.88,
+      "sound": "磁带倒转、按键刹停",
+      "fields": [
+        {
+          "name": "暂停语",
+          "sample": "等一下",
+          "limit": 6,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "倒带标记",
+          "sample": "◀◀  REW",
+          "limit": 10,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Reactions",
+      "overlay": false
+    },
+    "clowned": {
+      "name": "小丑竟是我",
+      "duration": 1.65,
+      "poster": 1.18,
+      "sound": "鼻子弹出、玩具喇叭",
+      "fields": [
+        {
+          "name": "自嘲",
+          "sample": "小丑竟是我",
+          "limit": 9,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Reactions",
+      "overlay": false
+    },
+    "shieldUp": {
+      "name": "先叠个甲",
+      "duration": 2.1,
+      "poster": 1.36,
+      "sound": "盔甲闭合、金属撞击",
+      "fields": [
+        {
+          "name": "标题",
+          "sample": "先叠个甲",
+          "limit": 7,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "说明",
+          "sample": "以下仅代表个人体验",
+          "limit": 16,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Asides",
+      "overlay": false
+    },
+    "placard": {
+      "name": "开个玩笑",
+      "duration": 1.95,
+      "poster": 1.07,
+      "sound": "举牌、两下轻敲",
+      "fields": [
+        {
+          "name": "手举牌",
+          "sample": "刚才是开玩笑的",
+          "limit": 10,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "小字",
+          "sample": "别当真呀",
+          "limit": 10,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Asides",
+      "overlay": false
+    },
+    "notice": {
+      "name": "严正声明",
+      "duration": 2.55,
+      "poster": 1.77,
+      "sound": "翻页、划线、盖章",
+      "fields": [
+        {
+          "name": "第一行",
+          "sample": "以上发言，仅代表",
+          "limit": 14,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "第二行",
+          "sample": "五秒前的我。",
+          "limit": 12,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "印章",
+          "sample": "现已失效",
+          "limit": 5,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "标题",
+          "sample": "严正声明",
+          "limit": 9,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "编号",
+          "sample": "NO.  0005",
+          "limit": 14,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Asides",
+      "overlay": false
+    },
+    "disclaim": {
+      "name": "保命小标",
+      "duration": 2.5,
+      "poster": 1.4,
+      "sound": "小盾牌、滑出",
+      "fields": [
+        {
+          "name": "角标文字",
+          "sample": "纯属调侃，请勿当真",
+          "limit": 14,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Asides",
+      "overlay": true
+    },
+    "holdThree": {
+      "name": "长按三连",
+      "duration": 3.2,
+      "poster": 2.16,
+      "sound": "蓄力、三连爆点",
+      "fields": [
+        {
+          "name": "长按提示",
+          "sample": "长按一键三连",
+          "limit": 9,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "成功提示",
+          "sample": "三连成功！",
+          "limit": 10,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "左侧按钮",
+          "sample": "点赞",
+          "limit": 4,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "中间按钮",
+          "sample": "投币",
+          "limit": 4,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "右侧按钮",
+          "sample": "收藏",
+          "limit": 4,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Audience",
+      "overlay": true
+    },
+    "tapThree": {
+      "name": "轻点三连",
+      "duration": 2.9,
+      "poster": 2.09,
+      "sound": "三下清脆按键",
+      "fields": [
+        {
+          "name": "附加文字",
+          "sample": "",
+          "limit": 12,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Audience",
+      "overlay": true
+    },
+    "thumbUp": {
+      "name": "点赞加一",
+      "duration": 1.85,
+      "poster": 0.95,
+      "sound": "弹跳、爱心气泡",
+      "fields": [
+        {
+          "name": "弹出文字",
+          "sample": "+1",
+          "limit": 4,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Audience",
+      "overlay": true
+    },
+    "twoCoins": {
+      "name": "投两枚",
+      "duration": 2.2,
+      "poster": 0.942,
+      "sound": "两枚硬币入盒",
+      "fields": [
+        {
+          "name": "按钮文字",
+          "sample": "投币",
+          "limit": 4,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Audience",
+      "overlay": true
+    },
+    "keepIt": {
+      "name": "收藏备用",
+      "duration": 2.15,
+      "poster": 1.45,
+      "sound": "翻书、星星落袋",
+      "fields": [
+        {
+          "name": "提示文字",
+          "sample": "先收藏，慢慢看",
+          "limit": 11,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Audience",
+      "overlay": true
+    },
+    "followMe": {
+      "name": "关注提醒",
+      "duration": 2.95,
+      "poster": 1.93,
+      "sound": "点按、铃铛轻响",
+      "fields": [
+        {
+          "name": "昵称",
+          "sample": "老狗",
+          "limit": 9,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "介绍",
+          "sample": "一起研究好用的工具",
+          "limit": 17,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "按钮文字",
+          "sample": "关注",
+          "limit": 4,
+          "digitsOnly": false,
+          "multiline": false
+        },
+        {
+          "name": "完成文字",
+          "sample": "已关注",
+          "limit": 5,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Audience",
+      "overlay": true
+    },
+    "moment": {
+      "name": "片刻之后",
+      "duration": 1.85,
+      "poster": 1.28,
+      "sound": "机械表针、胶片咔嗒",
+      "fields": [
+        {
+          "name": "时间文字",
+          "sample": "片刻之后",
+          "limit": 9,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Time",
+      "overlay": false
+    },
+    "flipTime": {
+      "name": "分钟翻牌",
+      "duration": 2.2,
+      "poster": 1.55,
+      "sound": "翻页钟、停转落锁",
+      "fields": [
+        {
+          "name": "数字（0–99）",
+          "sample": "15",
+          "limit": 2,
+          "digitsOnly": true,
+          "multiline": false
+        },
+        {
+          "name": "单位",
+          "sample": "分钟后",
+          "limit": 5,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Time",
+      "overlay": false
+    },
+    "later": {
+      "name": "时间跳切",
+      "duration": 2.8,
+      "poster": 1.62,
+      "sound": "快走表针、机械铃",
+      "fields": [
+        {
+          "name": "时间",
+          "sample": "两小时后",
+          "limit": 6,
+          "digitsOnly": false,
+          "multiline": false
+        }
+      ],
+      "drawing": "Scenery",
+      "overlay": false
+    }
+  }
+}

@@ -140,6 +140,41 @@ class TakeOwnership:
                 setattr(available, track.name, None)
         return available
 
+    def rename_review(self, result, title):
+        """Move a finalized, unsaved take without changing its ownership."""
+        if not self.matches(self.folder, result.screen) or not _direct(self.folder):
+            raise FileNotFoundError(self.folder)
+        if (self.folder / "project.json").exists():
+            raise FileExistsError(self.folder / "project.json")
+        if not title or Path(title).name != title or title in (".", ".."):
+            raise ValueError(title)
+        parent = self.folder.parent
+        for index in range(1, 10001):
+            stem = title if index == 1 else f"{title}-{index}"
+            target = parent / (stem + ".dogscproject")
+            if target.name == self.folder.name:
+                return self, result
+            if target != self.folder and os.path.lexists(target):
+                continue
+            # Preserve the identity checks for every track across the move.
+            def rebase(path):
+                return target / Path(path).relative_to(self.folder) if path else None
+            updated = copy(result)
+            for key in ("screen", "camera", "system_audio", "microphone", "pointer"):
+                path = getattr(result, key, None)
+                if path:
+                    setattr(updated, key, rebase(path))
+            ticket = replace(self, folder=target, screen=updated.screen,
+                             tracks=tuple(replace(t, path=rebase(t.path)) for t in self.tracks))
+            try:
+                # On Windows rename fails if a competing recording has just
+                # reserved the destination. Never use replace() on packages.
+                self.folder.rename(target)
+            except FileExistsError:
+                continue
+            return ticket, updated
+        raise FileExistsError(parent / (title + ".dogscproject"))
+
     def matches(self, folder, screen) -> bool | None:
         """Return None when a previously identified item is currently unavailable."""
         if folder != self.folder or not screen or self.screen != Path(screen):

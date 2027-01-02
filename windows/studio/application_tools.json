@@ -10,15 +10,94 @@
   },
   {
     "name": "app_launch",
-    "description": "Launch or activate this copy of DogSC on user request. Optionally bring up the project library. Does not start recording or switch projects.",
+    "description": "Launch or activate this copy of DogSC on user request. Optionally show either the project library or the recording bar. Does not start recording or switch projects.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "showLibrary": {
           "type": "boolean"
+        },
+        "showRecorder": {
+          "type": "boolean"
         }
       },
       "required": []
+    }
+  },
+  {
+    "name": "recording_status",
+    "description": "Read the visible DogSC recorder target, enabled tracks and readiness without starting capture or requesting permissions. A ready planId expires in 60 seconds. During automation poll until recording, paused, completed or editorReady. For a specific take supply the recordingId.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "recordingId": {
+          "type": "string"
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "recording_prepare",
+    "description": "Only for a user-requested recording. Prepare a visible target without recording. For window, pass the known macOS window ID as targetId or omit it for the native picker. Area opens the native framing picker. For display, pass the chosen display ID from recording_status (optional for a single display). Never infer a different target. Recheck recording_status after selection.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "window",
+            "area",
+            "display"
+          ]
+        },
+        "targetId": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source"
+      ]
+    }
+  },
+  {
+    "name": "recording_start",
+    "description": "Only when the user explicitly requested recording and the target and enabled tracks match their request. Start the currently visible recording plan from recording_status. Never change sources or permissions. Wait for state recording before any authorized computer actions.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "planId"
+      ]
+    }
+  },
+  {
+    "name": "recording_control",
+    "description": "Pause, resume or stop only the automation take with this recordingId. Poll recording_status through transitions. After completed, use edit if the user requested editing. This follows the normal editor handoff. A stopped take cannot be restarted with this command.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "recordingId": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "pause",
+            "resume",
+            "stop",
+            "edit"
+          ]
+        }
+      },
+      "required": [
+        "recordingId",
+        "action"
+      ]
     }
   },
   {

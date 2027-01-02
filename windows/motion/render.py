@@ -1,8 +1,14 @@
 """Background pre-render job. The editor itself never imports Qt WebEngine."""
 from __future__ import annotations
 
+import base64
+from collections import OrderedDict
 import json
 import math
+import os
+import queue
+import subprocess
+import threading
 from dataclasses import replace
 from pathlib import Path
 import sys
@@ -13,14 +19,14 @@ from uuid import uuid4
 from .document import MotionDocument, read_local, _duration
 
 
-def _invoke(payload, progress, cancel):
+def motion_process(parent=None):
     from PySide6.QtCore import QProcess, QProcessEnvironment
 
     root = Path(__file__).resolve().parent.parent
     args = ["--motion-worker"]
     if not getattr(sys, "frozen", False):
         args.insert(0, str(root / "bootstrap.py"))
-    process = QProcess()
+    process = QProcess(parent)
     process.setWorkingDirectory(str(root))
     env = QProcessEnvironment.systemEnvironment()
     env.insert("PYTHONDONTWRITEBYTECODE", "1")
@@ -28,47 +34,149 @@ def _invoke(payload, progress, cancel):
     process.setProcessEnvironment(env)
     process.setStandardErrorFile(QProcess.nullDevice())
     process.start(sys.executable, args)
-    error = None
-    done = False
-    elements = []
-    try:
-        if not process.waitForStarted(10000):
-            raise RuntimeError("无法启动 HTML 动效渲染进程")
-        request = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8") + b"\n"
-        if process.write(request) != len(request):
-            raise RuntimeError("无法发送 HTML 动效")
-        process.closeWriteChannel()
-        deadline = time.monotonic() + 45
+    return process
+
+
+class _Worker:
+    """Pipe transport for off-thread bakes and preview frames.
+
+    PySide's blocking QProcess reads hold the interpreter lock on Windows.
+    A Python pipe reader releases it, including while Chromium is starting
+    or painting a slow frame. Keep the designer's signal-driven QProcess.
+    """
+    def __init__(self, *, background=False):
+        root = Path(__file__).resolve().parent.parent
+        args = [sys.executable]
+        if not getattr(sys, "frozen", False):
+            args.append(str(root / "bootstrap.py"))
+        args.append("--motion-worker")
+        self.process = subprocess.Popen(
+            args, cwd=root, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1"),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0) |
+                           (getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0) if background else 0)))
+        self.messages = queue.Queue()
+        self.reader = threading.Thread(target=self._read, daemon=True, name="DogSC-MotionPipe")
+        self.reader.start()
+
+    def _read(self):
+        try:
+            with self.process.stdout as stream:
+                for line in stream:
+                    msg = json.loads(line)
+                    if "pixel_bytes" in msg:
+                        count = msg.pop("pixel_bytes")
+                        if not isinstance(count, int) or not 0 <= count <= 4096 * 2160 * 4:
+                            raise ValueError("标题预览帧大小错误")
+                        msg["rgba"] = stream.read(count)
+                        if len(msg["rgba"]) != count:
+                            raise EOFError("标题预览帧不完整")
+                    self.messages.put(msg)
+        except (OSError, ValueError, EOFError) as exc:
+            self.messages.put({"error": str(exc)})
+        finally:
+            self.messages.put(None)
+
+    def send(self, payload):
+        stream = self.process.stdin
+        stream.write(json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf8") + b"\n")
+        stream.flush()
+
+    def receive(self, cancel, deadline):
         while True:
             if cancel():
                 raise InterruptedError()
             if time.monotonic() > deadline:
                 raise TimeoutError("HTML 动效渲染超时")
-            if process.state() != QProcess.ProcessState.NotRunning:
-                process.waitForReadyRead(65)
-            while process.canReadLine():
-                line = bytes(process.readLine())
-                message = json.loads(line.decode("utf-8"))
-                if "error" in message:
-                    error = message["error"]
-                if "elements" in message:
-                    elements = message["elements"]
-                if "progress" in message:
-                    progress(min(.995, float(message["progress"])))
-                    deadline = time.monotonic() + 30
-                if message.get("done"):
-                    done = True
-            if process.state() == QProcess.ProcessState.NotRunning:
-                break
-        if error:
-            raise RuntimeError(error)
-        if process.exitCode() != 0 or not done:
-            raise RuntimeError(f"HTML 动效渲染异常退出 ({process.exitCode()})")
+            try:
+                msg = self.messages.get(timeout=.05)
+            except queue.Empty:
+                continue
+            if msg is None:
+                return None
+            if "error" in msg:
+                raise RuntimeError(msg["error"])
+            return msg
+
+    def close(self):
+        try:
+            self.process.stdin.close()
+        except BrokenPipeError:
+            pass
+        try:
+            self.process.wait(.25)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        self.reader.join(.5)
+
+
+class PreviewPages:
+    """Reuse isolated worker pages for interactive previews of immutable clips.
+
+    One background owner serializes frame requests and closes its workers.
+    """
+    def __init__(self):
+        self.processes=OrderedDict()
+
+    def discard(self,key):
+        self.processes.pop(key).close()
+
+    def close(self):
+        for key in list(self.processes):
+            self.discard(key)
+
+    def frame(self,key,width,height,source,seconds,cancel):
+        token=key,width,height
+        try:
+            if token not in self.processes:
+                html,title_canvas,duration=source()
+                payload=dict(html=html,output="",width=width,height=height,fps=30,duration=duration,
+                             sample_times=[0.],title_canvas=title_canvas,interactive=True)
+                while len(self.processes)>=4:
+                    self.discard(next(iter(self.processes)))
+                child=self.processes[token]=_Worker()
+                child.send(payload)
+            child=self.processes[token]
+            self.processes.move_to_end(token)
+            child.send(dict(time=seconds))
+            deadline=time.monotonic()+45
+            while (msg:=child.receive(cancel,deadline)) is not None:
+                if "png" in msg:
+                    return base64.b64decode(msg["png"],validate=True)
+            raise RuntimeError("HTML 动效渲染异常退出")
+        except Exception:
+            if token in self.processes:
+                self.discard(token)
+            raise
+
+
+def _invoke(payload, progress, cancel):
+    if cancel():
+        raise InterruptedError()
+    # The movie can take many seconds. Let interaction and live canvas reads
+    # win CPU time while its full-size title frames are being encoded.
+    worker = _Worker(background=bool(payload.get("title_canvas") and not payload.get("sample_times")))
+    done = False
+    elements = []
+    try:
+        worker.send(payload)
+        worker.process.stdin.close()
+        deadline = time.monotonic() + 45
+        while (message := worker.receive(cancel, deadline)) is not None:
+            if "elements" in message:
+                elements = message["elements"]
+            if "progress" in message:
+                progress(min(.995, float(message["progress"])))
+                deadline = time.monotonic() + 30
+            if message.get("done"):
+                done = True
+        code = worker.process.wait(timeout=5)
+        if code != 0 or not done:
+            raise RuntimeError(f"HTML 动效渲染异常退出 ({code})")
         return elements
     finally:
-        if process.state() != QProcess.ProcessState.NotRunning:
-            process.kill()
-            process.waitForFinished(5000)
+        worker.close()
 
 
 def _verify(path, payload):
@@ -110,14 +218,21 @@ def inspect_motion(project: dict, resources: Path, item: dict, t: float, *, canc
 
 def revise_motion(project: dict, resources: Path, cache_dir: Path, item: dict, *,
                   edits: dict, values=None, measure_time=None, progress=lambda _: None,
-                  cancel=lambda: False):
+                  cancel=lambda: False, title_span=None):
     """Replace the full override map. Removed entries must also disappear in saved HTML."""
     if cancel():
         raise InterruptedError()
     doc = replace(_document(Path(item["html_path"])), edits=edits)
     prior = dict(item, elementEdits=edits)
+    if title_span is not None:
+        # Removing an extended hold must remove the baked property too.
+        fields=doc.fields.copy()
+        fields.pop("dogscTitleSpan",None)
+        doc=replace(doc,fields=fields,duration=_duration(title_span))
+        prior["source_duration"]=doc.duration
     measured = []
     result = render_motion(project, resources, cache_dir, doc, item=prior, values=values,
+                           title_canvas=bool(item.get("title_scene_id")),
                            progress=progress, cancel=cancel, measure_time=measure_time, measured=measured)
     if item.get("type") != "motion":
         # A main-track clip is identified by the absence of "type". Do not
@@ -156,6 +271,7 @@ def prepare_project_motion(project, resources: Path, cache_dir: Path, *,
                     renders[key] = render_motion(
                         project, resources, cache_dir, path,
                         values=item.get("properties"), edits=item.get("elementEdits"),
+                        title_canvas=bool(item.get("title_scene_id")),
                         progress=lambda f: progress((i + f) / len(pending)), cancel=cancel)
                 result = renders[key]
                 revision = {k: result[k] for k in ("path", "html_path", "html_duration", "html_fps",
@@ -185,7 +301,7 @@ def prepare_project_motion(project, resources: Path, cache_dir: Path, *,
 
 def preview_motion(project: dict, resources: Path, cache_dir: Path, source: MotionDocument | Path | str,
                    times, *, values=None, duration=None, edits=None, max_side=1280,
-                   progress=lambda value: None, cancel=lambda: False) -> list[bytes]:
+                   progress=lambda value: None, cancel=lambda: False, title_canvas=False) -> list[bytes]:
     """Return transparent PNGs in request order. Use max_side=0 for native size."""
     if cancel():
         raise InterruptedError()
@@ -205,7 +321,7 @@ def preview_motion(project: dict, resources: Path, cache_dir: Path, source: Moti
     with TemporaryDirectory(prefix="preview-", dir=folder) as temp:
         payload = {
             "output": str(temp), "width": width, "height": height, "duration": seconds,
-            "fps": float(project.get("fps", 30)), "sample_times": samples,
+            "fps": float(project.get("fps", 30)), "sample_times": samples, "title_canvas":title_canvas,
             "html": doc.standalone(resources, values=values, duration=seconds, edits=edits),
         }
         _invoke(payload, progress, cancel)
@@ -221,7 +337,7 @@ def preview_motion(project: dict, resources: Path, cache_dir: Path, source: Moti
 def render_motion(project: dict, resources: Path, cache_dir: Path, source: MotionDocument | Path | str,
                   *, values=None, duration=None, edits=None, item=None,
                   progress=lambda value: None, cancel=lambda: False,
-                  measure_time=None, measured=None) -> dict:
+                  measure_time=None, measured=None, title_canvas=False) -> dict:
     """Render authored text, a chosen local file, or an already parsed document.
 
     Call from an existing background job. Values override the page's defaults.
@@ -245,7 +361,7 @@ def render_motion(project: dict, resources: Path, cache_dir: Path, source: Motio
     page = folder / f"{token}.html"
     temp = folder / f"{token}.part.mov"
     payload = {
-        "output": str(temp), "html": html, "duration": seconds,
+        "output": str(temp), "html": html, "duration": seconds, "title_canvas":title_canvas,
         "width": int(project["width"]), "height": int(project["height"]),
         "fps": float(project["fps"]),
     }

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/doiiaioiiiailphin-cmyk/DogSC-for-Windows/releases/download/v0.4.4/DogSC-Setup-0.4.4-x64.exe"><strong>下载 Windows x64 安装包</strong></a>
+  <a href="https://github.com/doiiaioiiiailphin-cmyk/DogSC-for-Windows/releases/download/v0.4.5/DogSC-Setup-0.4.5-x64.exe"><strong>下载 Windows x64 安装包</strong></a>
   &nbsp; · &nbsp;
   <a href="#开始使用">开始使用</a>
   &nbsp; · &nbsp;
@@ -35,7 +35,7 @@
 
 ## 开始使用
 
-这是基于神烦老狗的 [DogSC v0.4.4](https://github.com/laogou717/dogsc/tree/v0.4.4) 独立维护的 Windows 移植版。
+这是基于神烦老狗的 [DogSC v0.4.5](https://github.com/laogou717/dogsc/tree/v0.4.5) 独立维护的 Windows 移植版。
 
 从 [Releases](https://github.com/doiiaioiiiailphin-cmyk/DogSC-for-Windows/releases/latest) 下载安装程序，双击运行即可。安装包已包含离线字幕模型。想从源码运行，请先按[构建步骤](#从源码构建)准备原生组件。
 
@@ -65,6 +65,9 @@
 | 整理多个项目 | 在项目库里给文件夹配上贴纸和颜色，多选项目后拖入文件夹。切到列表视图，可以浏览最近项目的时间线。 |
 | 让观众看清点击的位置 | 点击会生成自动缩放。选中镜头调整取景点、倍率和过渡，或用「屏幕 3D」改变画面角度。 |
 | 把几次录制剪到一起 | 导入其他录制工程，把片段拖到主画面轨。可以重排、变速，或定格一帧留出讲解时间。 |
+| 制作动态标题 | 在「标题」里悬停预览 32 款动态模板，拖到时间线后改字、调整音效。常用的组合可以存到「我的模板」，也可以导入、导出 `.dogsctitle` 文件。 |
+| 标出操作步骤 | 从「贴图」里拖入箭头、划线或步骤编号，在画布上调整位置。可选极简、手绘和立体三种风格。 |
+| 调平拍歪的视频 | 选中片段，在右侧「布局」里旋转 90° 或用「调平」微调角度。原文件保持不变。 |
 | 做出统一的画面风格 | 调整背景、边距、圆角、阴影和窗口样机，再存为场景预设。下次录制可以直接套用。 |
 | 隐藏敏感内容 | 用柔化遮住账号等信息，用聚光突出要讲的按钮。导出前可以逐帧检查遮挡范围。 |
 | 给视频加字幕 | 本机识别语音，逐句校对，编辑第二语言，也可以导入或导出 SRT。 |
@@ -150,6 +153,6 @@ python -B -X utf8 bootstrap.py
 
 感谢 [神烦老狗](https://github.com/laogou717) 开源 [DogSC](https://github.com/laogou717/dogsc)。本仓库保留原作者的 [MIT 许可与版权声明](LICENSE)。应用内「请原作者喝杯咖啡」使用原作者的赞赏码。
 
-随附的 [Noto Sans SC](windows/fonts/OFL.txt)、[原版字体](https://github.com/laogou717/dogsc/blob/v0.4.4/Resources/Fonts/README.md)、[Swift 运行库](windows/native-core/Swift-LICENSE.txt) 和 [Zstandard](windows/recorder/opening/Zstandard-LICENSE.txt) 各自遵循相应许可。
+随附的 [Noto Sans SC](windows/fonts/OFL.txt)、[原版字体](https://github.com/laogou717/dogsc/blob/v0.4.5/Resources/Fonts/README.md)、[Swift 运行库](windows/native-core/Swift-LICENSE.txt) 和 [Zstandard](windows/recorder/opening/Zstandard-LICENSE.txt) 各自遵循相应许可。
 
 [Code signing policy](docs/code-signing.md) · [隐私说明](docs/privacy.md)

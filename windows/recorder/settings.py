@@ -55,12 +55,12 @@ class Updates(QObject):
         self.progress = 0.
         self.foreground = False
         self.can_install = lambda: not shell.is_busy()
-        self.installed = (QCoreApplication.applicationVersion() or "0.4.4") + "-" + str(
+        self.installed = (QCoreApplication.applicationVersion() or "0.4.5") + "-" + str(
             QCoreApplication.instance().property("buildNumber") or "")
         try:
             record = json.loads(self.settings.value(self.reminder, "null"))
             if record and record["installed"] == self.installed and _version(record["tag"]) > _version(
-                    QCoreApplication.applicationVersion() or "0.4.4"):
+                    QCoreApplication.applicationVersion() or "0.4.5"):
                 self.tag = str(record["tag"])
                 self.status = "new"
             elif record:
@@ -182,7 +182,7 @@ class Updates(QObject):
     def release(self, metadata):
         self.failure=""
         tag = str(metadata["tag_name"]).strip()
-        newer = _version(tag) > _version(QCoreApplication.applicationVersion() or "0.4.4")
+        newer = _version(tag) > _version(QCoreApplication.applicationVersion() or "0.4.5")
         self.tag = tag if newer else ""
         self.status = "new" if newer else "current"
         self.asset = Installer.find(tag, metadata.get("assets")) if newer else None
@@ -996,7 +996,7 @@ class Settings(Surface):
         brand = text_line("DogSC", self.c.title, 24 if about else 17, 600, 28 if about else 20)
         measured_line(brand,brand.height())
         lines.addWidget(brand)
-        version = QCoreApplication.applicationVersion() or "0.4.4"
+        version = QCoreApplication.applicationVersion() or "0.4.5"
         build = QCoreApplication.instance().property("buildNumber")
         if build:
             version = t(f"{version}（{build}）", f"{version} ({build})")

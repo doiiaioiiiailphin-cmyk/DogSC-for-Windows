@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from contextlib import closing
+from dataclasses import dataclass
+import hashlib
 import math
 from pathlib import Path
+import tempfile
 
 from PySide6.QtCore import Qt, QRect
 from PySide6.QtGui import QImage, QPainter, QColor
@@ -12,12 +15,13 @@ from PySide6.QtGui import QImage, QPainter, QColor
 from ui_fonts import ui_font
 
 from engine import Renderer, export_video
+from engine.audio import AudioMix
 from engine.media import MediaPool
 from engine.output import destination
 from .document import clip_at, finish, uid
 from .zoom import read_events
 from .jobs import fingerprint
-from .storage import files_in, signature, dimensions
+from .storage import signature, dimensions
 from .bridge_edit import value
 
 
@@ -57,35 +61,96 @@ def _events(project, params, cancel):
     return {"events": rows}
 
 
-def _audio(project, params, folder, progress, cancel):
-    if params.get("path"):
-        path = Path(params["path"])
-        if (
-            not path.is_absolute()
-            or path.suffix.lower() != ".m4a"
-            or path.drive.startswith("\\")
-            or ":" in str(path)[len(path.drive) :]
-        ):
-            raise ValueError("无效的 M4A 文件路径。")
-        if path.resolve().drive.startswith("\\"):
-            raise ValueError("无效的 M4A 文件路径。")
+@dataclass(frozen=True)
+class ProgramAudio:
+    """The last delivered mix, scoped to one conversation. No duplicate cache file."""
+    thread: str | None
+    key: str
+    path: Path
+    version: tuple
+    files: tuple
+    revision: str
+
+    def valid(self):
+        from .agent_export import _version
+        return (self.version is not None and self.version == _version(self.path)
+                and all(signature(path) == version for path, version in self.files))
+
+
+def _mix_key(project, cancel):
+    # Compare actual sample placement including sync, ducking and interaction sounds.
+    # Visual-only edits should never force another audio encode.
+    mix = AudioMix(project, 0., project["duration"], cancel)
+    samples, cues = {}, []
+    for cue in mix.cues:
+        key = id(cue.samples)
+        if key not in samples:
+            samples[key] = hashlib.sha256(cue.samples.tobytes()).hexdigest()
+        cues.append((cue.start, cue.level, samples[key]))
+    sources = {span.path for span in mix.spans}
+    sources.update(c["pointer"] for c in project["clips"] if c.get("pointer") and cues)
+    files = tuple((path, signature(path)) for path in sorted(sources))
+    key = fingerprint([project["id"], project["duration"], mix.count, mix.match,
+                       [vars(span) for span in mix.spans], cues, files])
+    return key, files
+
+
+def _audio_path(editor, params, thread):
+    temporary = Path(tempfile.gettempdir()).resolve()
+    if "path" not in params:
+        return temporary / ("dogsc-audio-" + uid() + ".m4a")
+    path = Path(params["path"])
+    if (not path.is_absolute() or path.suffix.lower() != ".m4a" or path.drive.startswith("\\")
+            or ":" in str(path)[len(path.drive):] or path.is_symlink()):
+        raise ValueError("无效的 M4A 文件路径。")
+    path = path.resolve()
+    if not path.is_relative_to(temporary):
+        chat = getattr(editor.library, "chat", None)
+        if not thread or not chat or not path.is_relative_to(chat.files.workspace(thread).resolve()):
+            raise ValueError("audio_export path must stay inside the conversation workspace or temporary directory.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def export_audio(editor, project, params, thread, revision, run):
+    from .agent_export import _version
+    path = _audio_path(editor, params, thread)
+    last = getattr(editor, "_agent_audio", None)
+    key, files = run(lambda _, cancel: _mix_key(project, cancel))
+    cached = last if last and last.thread == thread and key == last.key and last.valid() else None
+    if cached and ("path" not in params or cached.path == path):
+        path, reused = cached.path, True
     else:
-        key = fingerprint([project, [(p, signature(p)) for p in files_in(project)]])
-        path = folder / (key + ".m4a")
-        if path.is_file() and path.stat().st_size:
-            return dict(path=str(path), duration=project["duration"], reused=True)
-    export_video(
-        project,
-        path,
-        width=320,
-        height=180,
-        fps=30,
-        codec="aac",
-        quality="high",
-        progress=progress,
-        cancel=cancel,
-    )
-    return dict(path=str(path), duration=project["duration"], reused=False)
+        # Keep publication on the UI side of run(), after the revision and active
+        # conversation have been rechecked. Never hard-link two writable results.
+        with destination(path, None) as stage:
+            def prepare(progress, cancel):
+                if cached:
+                    try:
+                        with cached.path.open("rb") as source, stage.open("wb") as target:
+                            while block := source.read(1024 * 1024):
+                                if cancel():
+                                    raise InterruptedError()
+                                target.write(block)
+                        if cached.valid() and stage.stat().st_size == cached.version[2]:
+                            return True
+                    except OSError:
+                        if cancel():
+                            raise InterruptedError()
+                with tempfile.TemporaryDirectory(dir=stage.parent) as folder:
+                    output = Path(folder) / "program.m4a"
+                    export_video(project, output, width=320, height=180, fps=30, codec="aac",
+                                 quality="high", progress=progress, cancel=cancel)
+                    output.replace(stage)
+                return False
+            reused = run(prepare)
+            if any(signature(source) != version for source, version in files):
+                raise ValueError("The program audio changed during export. Retry on the current mix.")
+    version = _version(path)
+    if not version:
+        raise ValueError("The exported file was removed or changed after delivery.")
+    editor._agent_audio = ProgramAudio(thread, key, path, version, files, revision)
+    return dict(path=str(path), duration=project["duration"], reused=reused)
 
 
 def _source(project, pool, stamp, side):
@@ -114,8 +179,6 @@ def review(project, name, params, cache, progress, cancel):
         return _events(project, params, cancel)
     folder = Path(cache) / "reviews" / fingerprint(project["id"])[:20]
     folder.mkdir(exist_ok=True, parents=True)
-    if name == "audio_export":
-        return _audio(project, params, folder, progress, cancel)
     if name == "canvas_snapshot":
         stamp = value(params.get("time", 0), 0, project["duration"])
         side = int(value(params.get("maxDimension", 1280), 64, 8192))

@@ -154,3 +154,8 @@ class ProjectLibraryTests(TestCase):
             self.assertEqual(names.intersection(mcp_server.APPLICATION), set() if private else set(mcp_server.APPLICATION))
             params = next(t["inputSchema"]["properties"] for t in tools if t["name"]=="media_import")
             self.assertEqual("projectPath" in params, not private)
+            export = next(t["inputSchema"] for t in tools if t["name"]=="video_export")
+            self.assertEqual("projectPath" in export["properties"], not private)
+            self.assertEqual("projectPath" in export["required"], not private)
+            self.assertEqual("recording_start" in names, not private)
+            self.assertEqual("recording_control" in names, not private)

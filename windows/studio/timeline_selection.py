@@ -86,9 +86,11 @@ def drag_overlay(timeline,item,edge,delta):
                 continue
             start,length = timing
             if edge=="left" and other["type"] in ("text","image","video","audio","motion"):
-                offset = (start-other["start"])*(other.get("speed") or 1.)
-                other["in"] = max(0.,(other.get("in") or 0.)+offset)
+                other["in"] = timeline._overlay_drag.source_start
             other.update(start=start,duration=length)
+            if edge and other.get("title_scene_id"):
+                from .document import update_title_span
+                update_title_span(other)
 
 
 def sweep(timeline,origin,pos,initial):

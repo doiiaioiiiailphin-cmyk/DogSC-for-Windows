@@ -64,6 +64,9 @@ def prepare(editor, cmd, targets):
         return
     if cmd == "cancel_cache" or not allowed(editor):
         return
+    from .title_scenes import wait_titles
+    if cmd != "clear_preview" and not wait_titles(editor):
+        return
     if not editor.cache_config()["enabled"]:
         editor.host.app_settings("cache")
         return

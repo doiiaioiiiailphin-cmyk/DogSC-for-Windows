@@ -391,6 +391,10 @@ def context_items(editor,item,t):
     # EditorEffectTransfer.timelineCopyTargets: a context press outside the
     # active group targets only that clip, without changing the selection.
     clipboard = _clipboard(editor,targets if item["id"] in d.selection else [item],t)
+    from .title_workshop import can_capture, capture_title
+    title_items=targets if item["id"] in d.selection else [item]
+    if can_capture(title_items):
+        clipboard=[*clipboard,("存为标题模板…",lambda:capture_title(editor,title_items))]
     if key=="screen":
         def trim(left):
             if not editable or not can_ripple(d.data,item,at,left):

@@ -64,7 +64,24 @@ class Draft:
         self.size = size
         self.ident = clip["id"]
         self.initial = crop(clip.get("crop"))
-        self.aspect = geo.matching(self.initial, size)
+        name = data.get("ratio", "适应")
+        self.captions = {}
+        if name == "自定义":
+            from .canvas_ratio import number
+            width,height = custom_ratio(data.get("custom_ratio"), (data["width"], data["height"]))
+            name = next((label for label, ratio in RATIOS.items()
+                         if label in geo.ASPECTS and width/height == ratio), f"{width}:{height}")
+            if name not in geo.ASPECTS:
+                w,h = number(width),number(height)
+                self.captions[name] = f"{w}:{h}" if width/height < 10 and len(w)+len(h) <= 6 else "自定义"
+        self.aspect = "自由" if name == "适应" else name
+        self.aspect_choices = geo.ASPECTS if self.aspect in geo.ASPECTS else (*geo.ASPECTS, self.aspect)
+        self.selection = self.initial
+        locked = geo.ratio_of(self.aspect, size)
+        if locked and abs(self.initial[2] - self.initial[3] * locked) > 1e-10:
+            width = min(self.initial[2], self.initial[3] * locked)
+            minimum = max(geo.minimum(size[0]), geo.minimum(size[1]) * locked)
+            self.selection = geo.fitted(locked, self.initial, max(width, minimum))
         self.number = data["clips"].index(clip) + 1
         self.inserted = bool(clip.get("inserted_id"))
         record = None if self.inserted else _record(data, clip)

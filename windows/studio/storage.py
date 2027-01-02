@@ -179,7 +179,7 @@ def _package(doc, *, folder, staged, cancel, linked):
     from formats import build_mac
 
     return build_mac(doc, folder=folder, staged=staged, cancel=cancel, **({"linked":linked} if linked else {})) | dict(
-        dogscWindows=1, upstream="0.4.4", title=doc["title"], edit=doc | dict(locks=[],hidden=[])
+        dogscWindows=1, upstream="0.4.5", title=doc["title"], edit=doc | dict(locks=[],hidden=[])
     )
 
 

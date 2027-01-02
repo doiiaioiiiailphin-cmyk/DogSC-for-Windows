@@ -71,6 +71,12 @@ def _primary(packet, payload, before, result, targets, groups):
             continue
         target = packet.by_id[key]
         style = target.setdefault("style", {})
+        if segment.get("mediaRotation") != old[key].get("mediaRotation"):
+            if segment.get("mediaRotation"):
+                from formats.rotation import normalized
+                target["media_rotation"] = normalized(segment["mediaRotation"])
+            else:
+                target.pop("media_rotation", None)
         if segment.get("sceneStyle") != old[key].get("sceneStyle"):
             def decode(value):
                 return read_style(value.get("sceneStyle") or packet.project, packet, packet.width,

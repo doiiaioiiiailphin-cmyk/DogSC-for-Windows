@@ -69,6 +69,8 @@ def _sync(reference):
         value["sourceEndTime"] = number(reference.get("sourceEndTime"), 0, 0)
     if anchors:
         value["syncAnchors"] = anchors
+        if reference.get("syncAnchorsRelativeToClock") is True:
+            value["syncAnchorsRelativeToClock"] = True
     return value
 
 
@@ -304,6 +306,9 @@ def _load(pkg, data):
         clip = new_clip(path, raw_length / raw_rate, id=key, source_duration=info["duration"],
                         speed=0. if still else raw_rate, has_audio=info["has_audio"] and not still,
                         source_id=source_id, crop=crop(raw_crop), style=local, **fields)
+        if segment.get("mediaRotation"):
+            from .rotation import normalized
+            clip["media_rotation"] = normalized(segment["mediaRotation"])
         if segment.get("crop") is not None:
             clip["crop_override"] = True
         clip["in"] = 0. if still else raw_start
@@ -481,6 +486,8 @@ def _insert(clip, key, style, duration, speed, resources):
                  name=str(clip.get("inserted_name") or clip.get("html_name") or Path(motion or path).stem),
                  usesFrameStyle=bool(uses_style), markerOriginID=uuid_for(clip.get("inserted_id") or key))
     if motion:
+        if clip.get("title_scene_id"):
+            media["titleSceneID"] = clip["title_scene_id"]
         media.update(motionPath=motion, properties=_motion_properties(clip.get("properties")),
                      elementEdits=element_edits(clip.get("elementEdits"), resources=resources))
         if path:
@@ -559,6 +566,9 @@ def _build(doc, resources):
             if clip.get("style") and set(clip["style"]) - set(AUDIO.values()) - {"volume", "camera_volume"}:
                 seg["sceneStyle"] = native_style(style, resources, scene=True)
             _sound_for_segment(clip, seg, style, tl, graph["audio"])
+        if clip.get("media_rotation"):
+            from .rotation import normalized
+            seg["mediaRotation"] = normalized(clip["media_rotation"])
         segments.append(seg)
     sources.finish()
     tl.update(write_catalog(doc, sources, date))

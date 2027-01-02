@@ -8,7 +8,7 @@ from PySide6.QtCore import QRectF
 from engine.geometry import Layout, OPPOSITE
 from engine.style import resolved_style
 from engine.typography import card_fields
-from engine.video_layout import aspect as video_aspect, corner as video_corner, legacy_threshold
+from engine.video_layout import original_aspect as video_aspect, corner as video_corner, legacy_threshold
 from studio.media import probe
 
 from .common import number, position, relative, rgb, unit, uuid_for
@@ -174,7 +174,11 @@ def _sticker(fx, resources):
         item["exitAnimation"] = ANIMATION[fx["exit_animation"]]
     elif "enter_duration" not in fx and leave:
         item["exitAnimation"] = OPPOSITE.get(animation, animation)
-    if fx["type"] == "image":
+    if fx["type"] == "image" and (fx.get("design") or {}).get("motion"):
+        item["design"] = fx["design"]
+        item["relativePath"] = resources.ink(fx)
+        item["playbackRate"] = number(fx.get("speed"), 1, .01, 100)
+    elif fx["type"] == "image":
         item["relativePath"] = relative(fx.get("path"))
     else:
         item["relativePath"], item["titleCard"] = resources.title(fx)
@@ -273,6 +277,8 @@ def write_effects(doc, resources):
                     item[key] = fx[key]
             if path:
                 item["windowsPreviewPath"] = path
+            if fx.get("title_scene_id"):
+                item["titleSceneID"] = fx["title_scene_id"]
             tl["animationClips"].append(item)
         elif kind in ("video", "motion") and path:
             item.update(sourcePath=path, sourceStart=source, aspect=video_aspect(fx,w/h) if kind=="video" else
@@ -294,8 +300,11 @@ def write_effects(doc, resources):
                 item["recordingSourceID"]=uuid_for(fx["recording_id"])
             if attachment := write_attachment(fx):
                 item["videoAudio"] = attachment
+            if fx.get("media_rotation"):
+                from .rotation import normalized
+                item["mediaRotation"] = normalized(fx["media_rotation"])
             tl["videoClips"].append(item)
-        elif (kind == "image" and path) or (kind in ("text", "key", "motion") and fx.get("text")):
+        elif (kind == "image" and (path or fx.get("design"))) or (kind in ("text", "key", "motion") and fx.get("text")):
             item.update(_sticker(fx, resources))
             item["sourceStart"] = source
             tl["stickerClips"].append(item)
@@ -419,6 +428,11 @@ def _read_visual(pkg, item, e, w, h):
                  shadow_y=number(item.get("shadowOffsetY")), backdrop_blur=number(item.get("backdropBlur")),
                  blur_camera=bool(item.get("backdropBlurIncludesCamera")), hide_screen=bool(item.get("hidesScreen")),
                  hide_camera=bool(item.get("hidesCamera")))
+        if (item.get("design") or {}).get("motion"):
+            from engine.ink import is_ink
+            if is_ink(item):
+                e["design"] = item["design"]
+                return True
         title = item.get("titleCard")
         if title:
             e.update(type="text", text=str(title.get("text") or ""), color=rgb(title.get("ink")),
@@ -438,10 +452,14 @@ def _read_visual(pkg, item, e, w, h):
     if not path:
         return False
     if kind == "video":
+        if item.get("mediaRotation"):
+            from .rotation import normalized
+            e["media_rotation"] = normalized(item["mediaRotation"])
         e.update(read_attachment(pkg, item.get("videoAudio")))
         shape = inverse(MASK, item.get("maskShape"), "rectangle")
         source_aspect=number(item.get("aspect"),9/16,.001,100)
-        aspect = 1. if shape == "circle" else source_aspect
+        turned = (e.get("media_rotation") or {}).get("quarterTurns", 0) % 2
+        aspect = 1. if shape == "circle" else 1./source_aspect if turned else source_aspect
         focus = position(item.get("contentPosition") or {})
         e.update(shape=shape, camera_mode=inverse(CAMERA, item.get("cameraMode"), "original"),
                  fit="cover", video_aspect=source_aspect,preserve_aspect=True,

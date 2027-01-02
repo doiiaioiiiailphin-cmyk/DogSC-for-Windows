@@ -1,0 +1,159 @@
+// Swift owns the native preset, ink simulation, vector paths and inverse
+// handle transform. Qt only implements the graphics context and text raster.
+import Foundation
+import RecorderCore
+
+private func inkLocalized(_ key: String) -> String { key }
+
+struct InkColor {
+    let red, green, blue, alpha: Double
+    var components: [Double]? { [red, green, blue, alpha] }
+}
+
+struct InkMatrix {
+    let a, b, c, d, tx, ty: Double
+}
+
+final class InkPath {
+    var data: [Double] = []
+    init() {}
+    init(ellipseIn rect: CGRect, transform: InkMatrix?) {
+        data = [5, rect.minX, rect.minY, rect.width, rect.height]
+    }
+    init(roundedRect rect: CGRect, cornerWidth: Double, cornerHeight: Double, transform: InkMatrix?) {
+        data = [6, rect.minX, rect.minY, rect.width, rect.height, cornerWidth, cornerHeight]
+    }
+    func move(to p: CGPoint) { data += [0, p.x, p.y] }
+    func addLine(to p: CGPoint) { data += [1, p.x, p.y] }
+    func addQuadCurve(to p: CGPoint, control p1: CGPoint) { data += [2, p1.x, p1.y, p.x, p.y] }
+    func addCurve(to p: CGPoint, control1 a: CGPoint, control2 b: CGPoint) {
+        data += [3, a.x, a.y, b.x, b.y, p.x, p.y]
+    }
+    func closeSubpath() { data.append(4) }
+    func addLines(between points: [CGPoint]) {
+        data += [7, Double(points.count)]
+        data.reserveCapacity(data.count + points.count * 2)
+        for p in points { data.append(p.x); data.append(p.y) }
+    }
+}
+
+final class InkContext {
+    var data = [Double]()
+    private var clipPath: InkPath?
+    func saveGState() { data.append(0) }
+    func restoreGState() { data.append(1) }
+    func translateBy(x: Double, y: Double) { data += [2, x, y] }
+    func scaleBy(x: Double, y: Double) { data += [3, x, y] }
+    func rotate(by angle: Double) { data += [4, angle] }
+    func setAlpha(_ amount: Double) { data += [5, amount] }
+    func concatenate(_ t: InkMatrix) { data += [6, t.a, t.b, t.c, t.d, t.tx, t.ty] }
+    func addPath(_ shape: InkPath) { clipPath = shape }
+    func clip() {
+        if let shape = clipPath { data.append(7); append(shape) }
+        clipPath = nil
+    }
+    func clip(to rect: CGRect) { data += [8, rect.minX, rect.minY, rect.width, rect.height] }
+    private func append(_ path: InkPath) {
+        data.append(Double(path.data.count))
+        data += path.data
+    }
+    private func color(_ value: InkColor?) { data += value?.components ?? [0, 0, 0, -1] }
+    func shadow(_ depth: Double, _ blur: Double, _ tone: InkColor) {
+        data += [9, depth, blur]
+        color(tone)
+    }
+    func gradient(_ path: InkPath, _ colors: [InkColor]) {
+        data += [10, Double(colors.count)]
+        for tone in colors { color(tone) }
+        append(path)
+    }
+    func draw(_ path: InkPath, _ fill: InkColor?, _ stroke: InkColor?, _ width: Double) {
+        data += [11, width]; color(fill); color(stroke); append(path)
+    }
+    func text(_ value: String, _ point: CGPoint, _ size: Double, _ limit: Double, _ tone: InkColor) {
+        data += [12, point.x, point.y, size, limit]
+        color(tone)
+        data.append(Double(value.utf8.count))
+        for byte in value.utf8 { data.append(Double(byte)) }
+    }
+}
+
+__ORIGINAL_INK__
+
+private struct InkPreset: Encodable {
+    let id, name, collection, category, styleName, tags: String
+    let width, rotationDegrees: Double
+    let design: StickerDesign
+    init(_ kind: StickerInk.Kind, _ style: StickerInk.Style) {
+        id = kind.id(style)
+        name = kind.name
+        collection = kind.collection.rawValue
+        category = kind.collection.name
+        styleName = style.name
+        tags = kind.collection.tags + " " + style.tags
+        width = kind.defaultWidth
+        rotationDegrees = kind.initialRotation
+        design = kind.design(style)
+    }
+}
+
+@_cdecl("dogsc_ink_catalog")
+public func dogscInkCatalog(_ out: UnsafeMutablePointer<UInt8>, _ limit: Int) -> Int {
+    let presets = StickerInk.Kind.allCases.flatMap { kind in StickerInk.Style.allCases.map { InkPreset(kind, $0) } }
+    guard let result = try? JSONEncoder().encode(presets), result.count <= limit else { return 0 }
+    result.copyBytes(to: out, count: result.count)
+    return result.count
+}
+
+// Header = span, paint bounds, animated offset, progress. All coordinates
+// use the original 1920-point plane, with y increasing downwards.
+@_cdecl("dogsc_ink_draw")
+public func dogscInkDraw(_ src: UnsafePointer<UInt8>, _ n: Int, _ width: Double,
+                         _ sample: Double, _ useTime: Int32, _ angle: Double,
+                         _ out: UnsafeMutablePointer<Double>, _ capacity: Int) -> Int {
+    guard let design = try? JSONDecoder().decode(StickerDesign.self, from: Data(bytes: src, count: n)),
+          let g = InkGeometry(design, width: width), sample.isFinite, angle.isFinite else { return 0 }
+    let t = useTime == 0 ? min(1, max(0, sample)) : g.pen.progress(at: sample)
+    let size = g.paintSize(t), offset = g.paintOffset(t, rotation: angle)
+    let ctx = InkContext()
+    ctx.data = [g.width, g.height, size.width, size.height, offset.x, offset.y, t]
+    if t > 0 { InkRenderer(c: ctx, g: g, t: t).paint() }
+    if ctx.data.count > capacity { return -ctx.data.count }
+    ctx.data.withUnsafeBufferPointer { out.initialize(from: $0.baseAddress!, count: $0.count) }
+    return ctx.data.count
+}
+
+private struct InkEdit: Decodable {
+    let design: StickerDesign
+    let width, x, y, angle, scale, canvasW, canvasH, centerX, centerY, dx, dy: Double
+    let handle: Int
+}
+
+@_cdecl("dogsc_ink_edit")
+public func dogscInkEdit(_ src: UnsafePointer<UInt8>, _ n: Int,
+                         _ out: UnsafeMutablePointer<UInt8>, _ capacity: Int) -> Int {
+    guard let e = try? JSONDecoder().decode(InkEdit.self, from: Data(bytes: src, count: n)),
+          let g = InkGeometry(e.design, width: e.width), e.scale > 0, e.canvasW > 0, e.canvasH > 0 else { return 0 }
+    let geometry = InkCanvasGeometry(ink: g, center: CGPoint(x: e.centerX, y: e.centerY),
+                                     canvas: CGSize(width: e.canvasW, height: e.canvasH),
+                                     angle: e.angle, scale: e.scale)
+    let result: Data?
+    if e.handle < 0 {
+        let handles: [[String: Any]] = geometry.handles.map { handle in
+            let point = geometry.point(handle)
+            return ["title": handle.title, "x": Double(point.x), "y": Double(point.y)]
+        }
+        result = try? JSONSerialization.data(withJSONObject: handles)
+    } else {
+        guard geometry.handles.indices.contains(e.handle) else { return 0 }
+        var clip = StickerClip(timing: .init(startTime: 0), relativePath: "",
+                               position: .init(x: e.x, y: e.y), width: e.width,
+                               rotationDegrees: e.angle * 180 / .pi)
+        clip.design = e.design
+        let next = geometry.dragging(geometry.handles[e.handle], by: .init(width: e.dx, height: e.dy), from: clip)
+        result = try? JSONEncoder().encode(next)
+    }
+    guard let result, result.count <= capacity else { return 0 }
+    result.copyBytes(to: out, count: result.count)
+    return result.count
+}

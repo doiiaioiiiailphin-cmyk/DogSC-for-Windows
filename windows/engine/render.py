@@ -21,6 +21,10 @@ from .sync import stamp
 
 def _screen_image(frame, source):
     x, y, w, h = source.x, source.y, source.w, source.h
+    if source.correction:
+        from .media_rotation import orient
+        frame = orient(frame, (x, y, w, h), source.correction)
+        x, y, w, h = 0., 0., 1., 1.
     if source.rotation or source.mirror:
         if (x, y, w, h) != (0, 0, 1, 1):
             rect = QRectF(x * frame.width(), y * frame.height(), w * frame.width(),
@@ -156,7 +160,9 @@ class Renderer:
                 limit = math.ceil(max(width, height) * max(1., style["scale"] * zoom)
                                   / max(.001, min(crop[2], crop[3])))
                 video_time = stamp(clip, "path", source)
-                if video_time >= 0.:
+                if clip.get("id") in project.get("_title_frames", {}):
+                    frame = project["_title_frames"][clip["id"]]
+                elif video_time >= 0.:
                     frame = self.media.frame(clip["path"], video_time, limit=limit)
             if frame is not None and style["screen_visible"]:
                 layout = Layout.create(frame.width(), frame.height(), clip, style, width, height)

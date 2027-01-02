@@ -154,8 +154,8 @@ class Profile:
     def total(self):
         return tick_count(self.end - self.start, float(self.fps))
 
-    def block(self, first):
-        count = min(self.step, self.total - first)
+    def block(self, first, count=None):
+        count = min(self.step if count is None else count, self.total - first)
         return Block(first, count, self.start + float(first / self.fps),
                      min(self.end, self.start + float((first + count) / self.fps)))
 
@@ -165,6 +165,17 @@ class Profile:
             block = self.block(i)
             if matches(block.begin, block.end, selected):
                 yield block
+
+
+def playback_sync(item):
+    """Omit zero clock-relative corrections from cache identities only."""
+    sync = item.get("sync") or {}
+    ref = sync.get("camera") or {}
+    if ref.get("syncAnchorsRelativeToClock") and not any(
+            a["offset"] for a in ref.get("syncAnchors") or ()):
+        camera = {k:v for k,v in ref.items() if k not in ("syncAnchors", "syncAnchorsRelativeToClock")}
+        return sync | {"camera": camera}
+    return sync
 
 
 def normalize_ranges(ranges):
@@ -261,12 +272,14 @@ class Cache:
                                   media=self._asset(prior.get("path")) if previous["frame"] != "none"
                                   else bool(prior.get("path")), camera=bool(prior.get("camera")),
                                   camera_only=bool(prior.get("camera_only"))))
+            sync = playback_sync(item)
             clips.append({
                 "scene": style, "source": self._asset(item.get("path")),
+                **({"media_rotation":item["media_rotation"]} if item.get("media_rotation") else {}),
                 "crop": item.get("crop"), "in": item.get("in", 0), "speed": item.get("speed", 1),
                 "start": item["start"], "duration": item["duration"],
                 "offsets": {k: offsets.get(k, 0) for k in ("pointer", "camera", "path")},
-                "sync": {k: (item.get("sync") or {}).get(k) for k in ("pointer", "camera", "path")},
+                "sync": {k: sync.get(k) for k in ("pointer", "camera", "path")},
                 "pointer": self._asset(item.get("pointer")),
                 "camera": self._asset(item.get("camera")) if style["camera_visible"] else None,
                 "camera_only": bool(item.get("camera_only")),

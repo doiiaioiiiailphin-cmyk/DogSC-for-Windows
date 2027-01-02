@@ -18,8 +18,8 @@ import model
 
 ROOT=Path(__file__).resolve().parents[1]
 BUILD=ROOT/'.build'
-VERSION='0.4.4'
-BUILD_NUMBER=29
+VERSION='0.4.5'
+BUILD_NUMBER=30
 ARCHIVE=f'DogSC-Windows-{VERSION}-x64.zip'
 
 

@@ -183,11 +183,11 @@ class CropPanel(QWidget):
             self.note = self._note()
             self.form.addWidget(self.note)
         section(self, "比例", "aspect")
-        self.aspects = Segments([(k, k, "") for k in geo.ASPECTS], d.aspect, session.choose)
+        self.aspects = Segments([(k, d.captions.get(k,k), "") for k in d.aspect_choices], d.aspect, session.choose)
         _tag(self.aspects, "aspect")
         for k, b in self.aspects.buttons.items():
             _tag(b, "aspect")
-            b.setToolTip(tr({"自由": "自由裁切", "原始": "原始比例"}.get(k, k)))
+            b.setToolTip(tr({"自由": "自由裁切", "原始": "原始比例"}.get(k, d.captions.get(k,k))))
         self.form.addWidget(self.aspects)
         section(self, "边距", "layout")
         for i, (caption, a, b) in enumerate((("水平", "左", "右"), ("垂直", "上", "下"))):
@@ -352,7 +352,7 @@ class CropBar:
             _sync(self.scope, d.segment_only)
         else:
             self.scope.refresh()
-        self.current.setText(tr(d.aspect))
+        self.current.setText(tr(d.captions.get(d.aspect,d.aspect)))
         self.options.setAccessibleDescription(self.current.text())
         self.grid.setChecked(d.grid)
         self.grid.setEnabled(not d.previewing)
@@ -424,6 +424,7 @@ class CropSession(QObject):
         self.editor = monitor.window()
         image = monitor.canvas.crop_source
         self.draft = Draft(monitor.doc.data, clip, (image.width(), image.height()))
+        monitor.canvas.crop = list(self.draft.selection)
         self.view = CropCanvas(self)
         self.bar = CropBar(self)
         owner = getattr(self.editor, "inspector", None)
@@ -484,6 +485,8 @@ class CropSession(QObject):
             self.refresh()
 
     def choose(self, aspect):
+        if self.draft.aspect == aspect:
+            return
         self.draft.aspect = aspect
         ratio = geo.ratio_of(aspect, self.draft.size)
         if ratio is not None:

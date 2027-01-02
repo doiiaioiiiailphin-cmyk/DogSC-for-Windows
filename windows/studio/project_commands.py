@@ -27,7 +27,13 @@ def package(window):
 
 def validate(window,args):
     if "projectPath" in args and (not window or package(window)!=absolute(args["projectPath"])):
-        raise ValueError("The active project changed. Check app_status before importing.")
+        raise ValueError("The active project changed. Check app_status and the intended project before continuing.")
+
+
+def monitoring(name, args):
+    """These calls remain available during an asynchronous project handoff."""
+    return name in ("app_status", "recording_status") or (
+        name == "recording_control" and isinstance(args, dict) and args.get("action") == "stop")
 
 
 def available(host):
@@ -95,15 +101,25 @@ def perform(host,name,args):
         raise ValueError("Invalid arguments.")
     if name=="app_status":
         return status(host)
-    if host.switching or host.busy or host.quitting:
+    if host.quitting or ((host.switching or host.busy) and not monitoring(name, args)):
         raise RuntimeError("DogSC is closing or changing projects. Check app_status before continuing.")
+    if name in ("recording_status","recording_prepare","recording_start","recording_control"):
+        from recorder.agent_recording import perform as recording
+        return recording(host,name,args)
     if name=="project_list":
         return list_projects(host,args)
     if name=="app_launch":
         show=args.get("showLibrary",False)
         if type(show)!=bool:
             raise ValueError("showLibrary must be a boolean.")
-        if show:
+        recorder=args.get("showRecorder",False)
+        if type(recorder)!=bool or show and recorder:
+            raise ValueError("Choose either showRecorder or showLibrary with a boolean value.")
+        if recorder:
+            if not available(host):
+                raise RuntimeError("DogSC is busy.")
+            host.shell.show_bar(editor_open=host.editor is not None)
+        elif show:
             if not available(host) or not host.show_library():
                 raise RuntimeError("DogSC is busy.")
         elif host.project_window:

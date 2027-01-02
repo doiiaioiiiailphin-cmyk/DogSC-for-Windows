@@ -66,6 +66,8 @@ def finish(item):
 
 
 def track(item):
+    if item.get("type") == "motion" and item.get("title_scene_id"):
+        return "text"
     if item.get("type") == "audio":
         return {"voiceover":"voiceover","effect":"sound"}.get(item.get("audio_kind") or item.get("kind"),"music")
     return TRACKS.get(item.get("type", "screen"), "sticker")
@@ -211,15 +213,32 @@ def can_ripple(doc, item, t, left):
     return removed > frame / 2 and kept >= frame
 
 
+def update_title_span(item):
+    """Match AnimationClip.updateTitleSpan, retaining the original phase after a split."""
+    from .title_design import SCENES
+    role = item["title_scene_id"]
+    spec = SCENES.get(role)
+    if spec is None and role != "studio":
+        return
+    end = item.get("in",0.) + item["duration"] * item.get("speed",1.)
+    values = item.setdefault("properties", {})
+    if spec is None or end > spec["duration"] + .000001:
+        values["dogscTitleSpan"] = end
+    else:
+        values.pop("dogscTitleSpan",None)
+
+
 def slice_item(item, start, end):
     """Return the portion in the old output interval [start,end)."""
     new = deepcopy(item)
     offset = start - item["start"]
-    if item.get("type", "screen") in MEDIA_EFFECTS | {"screen"}:
+    if item.get("type", "screen") in MEDIA_EFFECTS | {"screen","image","text"}:
         new["in"] = max(0.0, item.get("in", 0.0) + offset * item.get("speed", 1.0))
         if item.get("inserted_id") and "native_in" in item:
             new["native_in"] = max(0., item["native_in"] + offset * (item.get("native_rate") or 1.))
     new.update(start=start, duration=end - start)
+    if new.get("title_scene_id") and new.get("type") == "motion":
+        update_title_span(new)
     return new
 
 
@@ -265,6 +284,7 @@ class Document:
         self.undo_stack = deque(maxlen=120)
         self.redo_stack = deque(maxlen=120)
         self.changed = lambda *args: None
+        self.flush_text = lambda: None
         self.lock_notice = None
         self._warned_lock = None
         self.revision = 0
@@ -349,7 +369,10 @@ class Document:
         return True
 
     def choose(self, *items, focus=None):
-        self.selection = list(dict.fromkeys(e["id"] if isinstance(e, dict) else e for e in items if e))
+        selection = list(dict.fromkeys(e["id"] if isinstance(e, dict) else e for e in items if e))
+        if selection != self.selection:
+            self.flush_text()
+        self.selection = selection
         self._selection_focus=focus if focus in self.selection else None
 
     def selection_focus(self, selected=None):
@@ -376,6 +399,9 @@ class Document:
 
     @contextmanager
     def edit(self, name, merge=None, *, replacing=None):
+        # The outgoing inspector may still have focus when a toolbar action
+        # starts. Its draft needs its own undo step before this snapshot.
+        self.flush_text()
         before = self._snapshot()
         try:
             yield
@@ -405,6 +431,7 @@ class Document:
 
     def begin(self, name):
         if self._gesture is None:
+            self.flush_text()
             self._gesture = (name, self._snapshot())
 
     def rewind_gesture(self):
@@ -434,6 +461,7 @@ class Document:
             self._signal(entry[0])
 
     def undo(self, redo=False):
+        self.flush_text()
         self.commit()
         src, dst = (self.redo_stack, self.undo_stack) if redo else (self.undo_stack, self.redo_stack)
         if not src:
@@ -506,7 +534,7 @@ class Document:
                     item["start"] = dst + (lo - a) * factor
                     if key != "markers":
                         item["duration"] *= factor
-                    if item["type"] in MEDIA_EFFECTS:
+                    if item["type"] in MEDIA_EFFECTS or (item.get("design") or {}).get("motion"):
                         item["speed"] = e.get("speed", 1.0) / factor
                     if key == "camera_motion":
                         enter = max(0.0, number(e.get("transition")))

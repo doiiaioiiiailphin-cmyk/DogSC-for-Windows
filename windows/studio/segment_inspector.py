@@ -15,6 +15,7 @@ from . import measurements
 from .crop_scope import _same_recording, _record
 from .document import finish, frame_time
 from .segmented import Segments
+from .inspector_tabs import change
 from .editor_tools import ToolRow
 from .measured_text import LineLabel, draw_line
 from .theme import ink, icon, glyph, label, button, tool, tr, col, row, font
@@ -38,7 +39,7 @@ def supports(clip, page):
         return not inserted(clip) and bool(clip.get("pointer"))
     if page == "camera":
         return not inserted(clip) and bool(clip.get("camera"))
-    return page == "screenEffects"
+    return page in ("motion", "screenEffects")
 
 
 def visual_style(clip):
@@ -229,11 +230,12 @@ def _header(ui, clip, index):
                 ui.clip_offsets[ui.clip_canvas] = ui.viewport.verticalScrollBar().value()
                 reset = not ui.expanded_sections.isdisjoint({"clip_info", "clip_actions"})
                 ui.expanded_sections.difference_update({"clip_info", "clip_actions"})
-                ui.clip_canvas = canvas
-                if reset or not ui.switch_clip_pane or not ui.switch_clip_pane(canvas):
-                    ui.refresh()
-                else:
-                    ui.adjust_form()
+                with change(ui, ui.segment_tabs):
+                    ui.clip_canvas = canvas
+                    if reset or not ui.switch_clip_pane or not ui.switch_clip_pane(canvas):
+                        ui.refresh()
+                    else:
+                        ui.adjust_form()
                 QTimer.singleShot(0, ui, lambda:ui.viewport.verticalScrollBar().setValue(ui.clip_offsets[canvas])
                                   if ui.page=="clip" and ui.clip_canvas == canvas else None)
 
@@ -782,6 +784,12 @@ def controls(ui):
     canvas_inputs, scope = ui.inputs, ui.scope_button
     ui.inputs, ui.scope_button = {}, None
     with _block(ui, (6, 4, 6, 23)) as clip_header:
+        if clip.get("title_scene_id") and getattr(ui,"motion_editor",None):
+            # The clip pane reserves 10px for wide row hit targets. Shared
+            # title sections need the same 16px inset as the overlay inspector.
+            with _block(ui, (10, 0, 10, 14)):
+                ui.page_form.setSpacing(14)
+                ui.motion_editor.clip_controls(ui)
         _information(ui, clip, index)
     clip_inputs = ui.inputs
     ui.inputs = common
@@ -790,10 +798,11 @@ def controls(ui):
     ui.end_section()
     ui.inputs = clip_inputs
     with _block(ui, (6, 13, 6, 0)) as tools:
-        _sound(ui, clip)
+        if not clip.get("title_scene_id"):
+            _sound(ui, clip)
         if not inserted(clip):
             _crop(ui, clip)
-        if clip.get("html_path") and getattr(ui, "motion_editor", None):
+        if clip.get("html_path") and not clip.get("title_scene_id") and getattr(ui, "motion_editor", None):
             ui.motion_editor.clip_controls(ui)
         _editing(ui, clip, index)
     revision = ui.doc.revision

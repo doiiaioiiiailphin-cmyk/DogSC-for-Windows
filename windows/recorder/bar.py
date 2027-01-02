@@ -104,7 +104,7 @@ class ModeWheel(Action):
         steps = int(self.travel)
         self.travel -= steps
         if steps:
-            if ev.phase() != Qt.ScrollPhase.ScrollMomentum:
+            if ev.phase() != Qt.ScrollPhase.ScrollMomentum and self.bar.allows_activation():
                 self.window().activateWindow()
             self.roll(-steps)
         ev.accept()

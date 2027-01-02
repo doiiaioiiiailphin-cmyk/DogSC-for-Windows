@@ -48,6 +48,8 @@ def linked_effects(item, style=None):
                       part.get("in", 0.) + (left-a)*speed, speed*rate,
                       gain * float(part.get("volume", 1.)), (part.get("fade_in", 0.)-(left-a))/rate,
                       (part.get("fade_out", 0.)-(b-right))/rate, mic)
+        if part.get("video_origin"):
+            sound["video_origin"] = part["video_origin"]
         sound["muted"] |= bool(muted)
         yield sound
 

@@ -8,10 +8,11 @@ from time import monotonic
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
-from PySide6.QtWidgets import QAbstractButton, QPlainTextEdit, QSlider
+from PySide6.QtWidgets import QAbstractButton, QLineEdit, QPlainTextEdit, QSlider
 
 import ui_motion
-from .paint import dog_mark, font, ink, rounded_path
+from .paint import dog_mark, font, glyph, ink, rounded_path
+from .state import review_title
 from .studio import VideoCanvas, display_image, draw_activity, draw_media
 from .widgets import (
     Action, AppearanceToggle, CENTER, LEFT, Surface, formatted_time, key_press, label, measured_face, screen_for, set_name, within,
@@ -290,6 +291,20 @@ class _ReviewPicture(VideoCanvas):
         p.restore()
 
 
+class _ReviewTitle(QAbstractButton):
+    """RecordingCompletionCard.projectTitle, with middle truncation."""
+
+    def paintEvent(self, event):
+        color = self.window().c.secondary
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(QColor(color))
+            fm = self.fontMetrics()
+            visible = fm.elidedText(self.text(), Qt.TextElideMode.ElideMiddle, self.width()-17)
+            p.drawText(self.rect(), LEFT, visible)
+            glyph(p, "pencil", fm.horizontalAdvance(visible)+11, self.height()/2, 12, color)
+
+
 class Review(_CompletionSurface):
     """The video player is the clock. Separate tracks resync after seeks and stalls."""
     def __init__(self, shell, result, position=0.):
@@ -325,7 +340,8 @@ class Review(_CompletionSurface):
         self._seeking = self._transport = False
         self._volume = .8
         self.poster = None
-        name = Path(result.screen).parent.parent.stem
+        self.original_name = Path(result.screen).parent.parent.stem
+        name = review_title(getattr(shell, "_review_title", None), self.original_name)
         self.close_button = _CompletionButton(c, icon="close", fn=lambda: self._finish("save"), parent=self.body,
                                    width=27, height=27, isize=13, name="review.close",
                                    tip=t("保存并关闭", "Save and close"))
@@ -333,8 +349,16 @@ class Review(_CompletionSurface):
         self.close_button.icon_color = c.title
         self.appearance = AppearanceToggle(shell, "review.appearance", self.body)
         self.appearance.move(285, 10)
-        self.name = label("", c.secondary, 12, 600)
-        self.name.setParent(self.body)
+        self.name = _ReviewTitle(self.body)
+        self.name.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.name.setAccessibleIdentifier("recording.completion.name")
+        self.name.clicked.connect(self._begin_name)
+        self.name_field = QLineEdit(self.body)
+        self.name_field.setAccessibleIdentifier("recording.completion.name.field")
+        self.name_field.hide()
+        self.name_field.installEventFilter(self)
+        self.name_field.textEdited.connect(self._draft_name)
+        self.name_field.editingFinished.connect(self.finish_name)
         self._header(name)
         shell.appearance_changed.connect(self._reink)
         self.canvas = _ReviewPicture(shell, self.body, result)
@@ -493,18 +517,47 @@ class Review(_CompletionSurface):
         self.heading.move(self.title_x, 25-self.heading.height()//2)
         self.rule_x = self.title_x+self.heading.width()+6
         start = self.rule_x+7
-        self.name.setGeometry(start, 12, 281-start, 24)
-        name_face=font(12,600)
-        name_face.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing,.42)
-        self.name.setFont(name_face)
-        self.name.setText(self.name.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, 281-start))
-        self.name.setToolTip(name)
+        name_width = self.appearance.x() - 6 - start
+        self.name.setGeometry(start, 12, name_width, 27)
+        self.name.setFont(font(12,500))
+        self.name.setText(name)
+        self.name.setAccessibleName(self.t("重命名项目", "Rename Project"))
+        self.name.setAccessibleDescription(name)
+        self.name.setToolTip(self.t("点击重命名项目", "Click to Rename Project")+"\n"+name)
+        self.name_field.setAccessibleName(self.t("项目名称", "Project Name"))
+        self.name_field.setGeometry(start, 13, name_width, 24)
+        self.name_field.setFont(font(12,500))
+        self.name_field.setStyleSheet(
+            f"QLineEdit,QLineEdit:focus {{background:{self.c.raised};color:{self.c.title};"
+            f"padding:0 5px;border-radius:5px;border:1.5px solid {self.c.accent};}}")
+
+    def _begin_name(self):
+        if self._released or self.shell._handing_off:
+            return
+        self.name.hide()
+        self.name_field.setText(self.name.text())
+        self.name_field.show()
+        self.name_field.setFocus()
+        self.name_field.selectAll()
+
+    def _draft_name(self, value):
+        if not self._released and self.shell.review is self:
+            self.shell._review_title = value
+
+    def finish_name(self, cancel=False):
+        if self.name_field.isHidden() or self._released:
+            return
+        title = self.name.text() if cancel else review_title(self.name_field.text(), self.original_name)
+        self._draft_name(title)
+        self.name_field.hide()
+        self._header(title)
+        self.name.show()
 
     def _reink(self):
         if self._released:
             return
         self.reink()
-        self._header(self.name.toolTip())
+        self._header(self.name.text())
         for control, color in ((self.name, self.c.secondary), (self.heading, self.c.title),
                                (self.metadata, self.c.secondary), (self.position_label, self.c.secondary),
                                (self.duration_label, self.c.secondary)):
@@ -830,6 +883,17 @@ class Review(_CompletionSurface):
             self.seek_to(self.seek.sliderPosition())
 
     def eventFilter(self, obj, ev):
+        if obj is self.name_field:
+            if ev.type() == QEvent.Type.KeyPress and ev.key() in (
+                    Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self.finish_name(cancel=ev.key() == Qt.Key.Key_Escape)
+                self.setFocus(Qt.FocusReason.OtherFocusReason)
+                return True
+            if ev.type() == QEvent.Type.FocusOut:
+                self.finish_name()
+            return False
+        if ev.type() == QEvent.Type.MouseButtonPress:
+            self.finish_name()
         if obj is self.seek:
             if ev.type()==QEvent.Type.MouseButtonPress and ev.button()==Qt.MouseButton.LeftButton:
                 self.seek.setSliderDown(True)
@@ -873,6 +937,7 @@ class Review(_CompletionSurface):
         # Deferred Qt input can outlive a review, even after an immediate Undo.
         if self._released or self.shell.review is not self:
             return
+        self.finish_name()
         if action == "discard":
             self.shell.request_discard()
         else:
@@ -902,7 +967,9 @@ class Review(_CompletionSurface):
             self.seek_to(ceil(frame*1000/fps),frame=frame)
         else: super().keyPressEvent(ev)
 
-    def mousePressEvent(self, ev): self.drag_start(ev)
+    def mousePressEvent(self, ev):
+        self.finish_name()
+        self.drag_start(ev)
     def mouseMoveEvent(self, ev): self.drag_move(ev)
     def mouseReleaseEvent(self, ev): self.drag_end(ev)
 

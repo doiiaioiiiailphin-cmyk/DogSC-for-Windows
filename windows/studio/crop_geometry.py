@@ -28,7 +28,7 @@ def ratio_of(label, size):
     if label == "原始":
         return 1.
     a, b = label.split(":")
-    return int(a) / int(b) * size[1] / size[0]
+    return float(a) / float(b) * size[1] / size[0]
 
 
 def matching(box, size):
@@ -77,10 +77,10 @@ def aligned(box, size):
     return crop([x / size[0], y / size[1], w / size[0], h / size[1]])
 
 
-def fitted(ratio, box):
+def fitted(ratio, box, requested=1.):
     x, y, old_w, old_h = box
     ratio = max(.001, ratio)
-    w = min(1., ratio)
+    w = min(requested, 1., ratio)
     h = w / ratio
     return crop([constrain(x + (old_w - w) / 2, 1 - w), constrain(y + (old_h - h) / 2, 1 - h), w, h])
 

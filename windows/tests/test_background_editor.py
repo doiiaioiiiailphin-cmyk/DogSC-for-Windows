@@ -88,9 +88,10 @@ class IdleEditor(unittest.TestCase):
                     (controller._future is None or controller._future.done()),10))
 
     def test_live_frames_are_distinct_from_committed_coverage(self):
-        self.assertEqual(_state("rendering",.25,(223,892)),tr("渲染中 · %d / %d 帧") % (223,892))
-        self.assertEqual(summary("rendering",.009,True),tr("准备 <1%"))
-        self.assertEqual(summary("rendering",.999,True),tr("准备 %d%%") % 99)
+        self.assertEqual(_state("rendering",.25,(23,892)),tr("已准备 %@ · 渲染中 %d 帧")
+                         .replace("%@", "25%").replace("%d", "23"))
+        self.assertEqual(summary("rendering",.009,True),tr("已准备 %@").replace("%@", tr("不到 1%")))
+        self.assertEqual(summary("rendering",.999,True),tr("已准备 %@").replace("%@", "99%"))
         self.assertEqual(summary("mixing",1.,True),tr("合成中"))
         self.assertEqual(summary("ready",1.,True),tr("成片就绪"))
         self.assertEqual(summary("disabled",1.,False),tr("导出偏好"))

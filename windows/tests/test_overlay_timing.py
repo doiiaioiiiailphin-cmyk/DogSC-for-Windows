@@ -1,4 +1,4 @@
-"""Synthetic fixtures for v0.4.3 EditorTimelineOverlayTracks and SelectionReveal."""
+"""Synthetic fixtures for v0.4.5 EditorTimelineOverlayTracks and SelectionReveal."""
 from __future__ import annotations
 
 import json
@@ -71,7 +71,29 @@ class OverlayTimingTests(unittest.TestCase):
         clip["is_freeze"]=True
         self.assertEqual(self.sample(doc,clip,"right",7.)[clip["id"]],(1.5,8.))
         title=doc.add_effect("text",1.,1.,text="Generated",**{"in":.25})
-        self.assertEqual(self.sample(doc,title,"left",-1.)[title["id"]],(.75,1.25))
+        self.assertEqual(self.sample(doc,title,"left",-1.)[title["id"]],(0.,2.))
+
+    def test_repeating_gif_preserves_prior_frames_on_leading_trim(self):
+        from PIL import Image
+        from engine.gif_frames import GifReader
+        from contextlib import ExitStack
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            path = Path(td)/"cycle.gif"
+            a,b,c = [Image.new("RGB",(24,20),color) for color in ("red","green","blue")]
+            a.save(path,save_all=True,append_images=[b,c],duration=[10,90,200],loop=0)
+            reader = GifReader(path)
+            stack.callback(reader.close)
+            self.assertAlmostEqual(reader.duration,.30)
+            self.assertEqual(reader.at(.005).pixelColor(0,0).red(),255)
+            self.assertEqual(reader.at(.325).pixelColor(0,0).green(),128)
+            d=session()
+            item=d.add_effect("image",1.5,1.,path=str(path),speed=2.,**{"in":.12})
+            d.choose(item)
+            view=SimpleNamespace(doc=d,_overlay_drag=None)
+            drag_overlay(view,item,"left",-.25)
+            self.assertAlmostEqual(item["in"],.22)
+            self.assertEqual(reader.at(item["in"]+.5),reader.at(.12))
+            finish_overlay(view)
 
     def test_direct_reveal_and_active_coverage(self):
         doc=session()

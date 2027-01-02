@@ -33,6 +33,29 @@ def daylight(p, rect, phase, color=None):
 
 
 def shelf_symbol(p, page, rect, amount, color):
+    if page == "stickers":
+        # EditorShelfSymbol.stickers, in the original 22-point grid.
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QColor, QPainterPath, QPen, QTransform
+        u = min(1., max(0., amount))
+        fold = 12.5 - u
+        path = QPainterPath()
+        path.moveTo(3.5, 8)
+        path.quadTo(3.5, 3.5, 8, 3.5)
+        path.moveTo(8, 3.5)
+        path.lineTo(14, 3.5)
+        path.quadTo(18.5, 3.5, 18.5, 8)
+        path.lineTo(18.5, fold)
+        path.quadTo(16.5, 16.5, fold, 18.5)
+        path.lineTo(8, 18.5)
+        path.quadTo(3.5, 18.5, 3.5, 14)
+        path.lineTo(3.5, 8)
+        path.moveTo(fold, 18.5)
+        path.quadTo(fold-.5, fold-.5, 18.5, fold)
+        transform = QTransform().translate(rect.x(), rect.y()).scale(rect.width()/22, rect.height()/22)
+        p.strokePath(transform.map(path), QPen(QColor(color), 1.55+.25*u, Qt.PenStyle.SolidLine,
+                                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        return
     phase = phase_index(amount)
     if page == "assistant":
         # EditorLibraryRail.swift:54–57 scales the shared sparkle as a whole.

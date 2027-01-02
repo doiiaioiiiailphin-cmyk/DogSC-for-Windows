@@ -132,6 +132,11 @@ def sticker_controls(ui):
     item = ui.item
     title = bool(item.get("face"))
     setup(ui, "标题" if title else "贴图")
+    if not title and item.get("design"):
+        from engine.ink import is_ink
+        if is_ink(item):
+            from .ink_inspector import controls
+            return controls(ui)
     if title:
         title_controls(ui)
     appearance(ui, title)

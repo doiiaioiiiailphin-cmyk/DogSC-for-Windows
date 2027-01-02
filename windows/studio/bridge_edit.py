@@ -142,6 +142,7 @@ ENUMS = {
 ALIASES = {
     "foregroundColor": "color",
     "screenFrame": "frame",
+    "rotationDegrees": "rotation",
     "rotationX": "pitch",
     "rotationY": "yaw",
     "rotationZ": "roll",
@@ -312,6 +313,9 @@ def _update(doc, key, patch):
         obj["style"].update(style)
         obj.update(attrs)
     else:
+        if obj.get("type") == "image" and "design" in patch:
+            from .ink_library import update_sticker
+            obj.update(update_sticker(obj,patch.pop("design")))
         for section in ("timing", "position", "focus", "target"):
             if isinstance(patch.get(section), dict):
                 patch.update(patch.pop(section))

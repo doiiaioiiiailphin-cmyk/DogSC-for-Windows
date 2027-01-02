@@ -5,6 +5,7 @@ from collections import OrderedDict
 import hashlib
 import json
 import logging
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -14,6 +15,8 @@ from . import media
 
 pool = ThreadPoolExecutor(3, thread_name_prefix="DogSC-IO")
 thumb_pool = ThreadPoolExecutor(2, thread_name_prefix="DogSC-Samples")
+title_pool = ThreadPoolExecutor(2, thread_name_prefix="DogSC-Title")
+title_samples = ThreadPoolExecutor(1, thread_name_prefix="DogSC-TitleSample")
 done = set()
 
 
@@ -127,18 +130,103 @@ class Preview(QObject):
         self.condition = threading.Condition()
         self.request = None
         self.closed = False
+        self.titles = None
+        self.latest = self.next_title = self.waiting = None
+        self.sampling = False
+        self.warm_request = None
         self.thread = threading.Thread(target=self._worker, name="DogSC-Preview", daemon=True)
         self.thread.start()
 
+    def title_player(self):
+        with self.condition:
+            if self.titles is None:
+                from .title_playback import TitlePlayback
+                self.titles = TitlePlayback(lambda: self.closed, accelerated=sys.platform == "win32")
+            return self.titles
+
+    def warm_title(self, item):
+        with self.condition:
+            if not self.closed:
+                self.title_player()
+                self.warm_request = item["html_path"], item["title_scene_id"]
+                self._start_sampling()
+
+    def _start_sampling(self):
+        if not self.sampling:
+            self.sampling = True
+            title_samples.submit(self._sample_titles)
+
     def submit(self, doc, t, w, h, revision, epoch, cache=None):
         with self.condition:
-            self.request = (doc, t, w, h, revision, epoch, cache)
+            if self.closed:
+                return
+            self.latest = (doc, t, w, h, revision, epoch, cache)
+            self.request = self.latest, None
+            self.next_title = self.waiting = None
             self.condition.notify()
+
+    def _sample_titles(self):
+        # The canvas worker and the compositor each own one replaceable slot.
+        # Neither waits on the other. An exact sample wakes a stationary viewer.
+        while True:
+            with self.condition:
+                target = self.next_title
+                self.next_title = None
+                if self.closed or (target is None and self.warm_request is None):
+                    self.sampling = False
+                    return
+                if target is None:
+                    warm = self.warm_request
+                    self.warm_request = None
+            if target is None:
+                try:
+                    self.titles.warm(*warm)
+                except Exception:
+                    # The next visible sample retries, including CPU fallback.
+                    logging.getLogger(__name__).debug("Title prewarm failed", exc_info=True)
+                continue
+            doc, t, w, h, seq, epoch, _ = target
+            try:
+                frames = self.titles.frames(doc, t, max(w, h))
+            except Exception as exc:
+                if not self.closed and self.latest is target:
+                    self.failed.emit(str(exc), seq, epoch)
+                continue
+            with self.condition:
+                if self.closed:
+                    return
+                # Fast scrubs can outrun the replay window on every tick.
+                # Present a completed pair at its own timestamp in that case.
+                # Never overwrite a queued seek or cross edit/seek boundaries.
+                if self.latest is target or (
+                    self.request is None and self.waiting is self.latest
+                    and target[4:6] == self.latest[4:6]
+                ):
+                    self.request = target, frames
+                    self.condition.notify()
+
+    def _ready_titles(self, target):
+        doc, t, w, h, *_ = target
+        if not isinstance(doc, dict):
+            return {}
+        from .title_playback import TitlePlayback
+        active = TitlePlayback.active(doc, t)
+        if not active:
+            return {}
+        player = self.title_player()
+        with self.condition:
+            frames, exact = player.ready(doc, t, max(w, h), active)
+            moving = doc.get("_scrubbing") or "_paused_selection" not in doc
+            self.waiting = target if frames is None and moving else None
+            if not exact and self.latest is target and not self.closed:
+                self.next_title = target
+                self._start_sampling()
+        return frames
 
     def close(self):
         with self.condition:
             self.closed = True
-            self.request = None
+            self.latest = self.next_title = self.request = self.waiting = self.warm_request = None
             self.condition.notify()
         self.thread.join(timeout=1.5)
 
@@ -151,35 +239,46 @@ class Preview(QObject):
                     self.condition.wait_for(lambda: self.request is not None or self.closed)
                     if self.closed:
                         return
-                    doc, t, w, h, seq, epoch, cache = self.request
+                    target, frames = self.request
+                    doc, t, w, h, seq, epoch, cache = target
                     self.request = None
                 try:
-                    image = None
-                    if image is None:
-                        if renderer is None:
-                            from engine import Renderer
+                    if frames is None:
+                        frames = self._ready_titles(target)
+                        if frames is None:
+                            continue
+                    if frames:
+                        # A cached movie may still contain the old text.
+                        doc = doc | {"_title_frames": frames}
+                        cache = None
+                    if renderer is None:
+                        from engine import Renderer
 
-                            renderer = Renderer(doc)
-                            if hasattr(renderer,"media"):
-                                from .timeline_frames import display_sdr
-                                renderer.media.display_transfer=display_sdr
-                                renderer.media.parallel_camera=True
-                            revision = seq
-                        elif seq != revision or renderer.project is not doc:
-                            # Paused authoring and playback have the same project
-                            # revision but different first-frame presentation.
-                            renderer.update(doc)
-                            revision = seq
-                        if cache and hasattr(renderer, "preview"):
-                            image = image_bgr(renderer.preview(t, w, h, min(cache.get("preview_fps",30), doc["fps"])))
-                        else:
-                            image = image_bgr(renderer.render(t, w, h))
+                        renderer = Renderer(doc)
+                        if hasattr(renderer,"media"):
+                            from .timeline_frames import display_sdr
+                            renderer.media.display_transfer=display_sdr
+                            renderer.media.parallel_camera=True
+                        revision = seq
+                    elif seq != revision or renderer.project is not doc:
+                        # Paused authoring and playback have the same project
+                        # revision but different first-frame presentation.
+                        renderer.update(doc)
+                        revision = seq
+                    if hasattr(getattr(renderer, "media", None), "set_scrubbing"):
+                        renderer.media.set_scrubbing(bool(doc.get("_scrubbing")))
+                    if cache and hasattr(renderer, "preview"):
+                        image = image_bgr(renderer.preview(t, w, h, min(cache.get("preview_fps",30), doc["fps"])))
+                    else:
+                        image = image_bgr(renderer.render(t, w, h))
                     if not self.closed:
                         self.frame.emit(image, t, seq, epoch)
                 except Exception as exc:
                     if not self.closed:
                         self.failed.emit(str(exc), seq, epoch)
         finally:
+            if self.titles is not None:
+                title_samples.submit(self.titles.close)
             if renderer is not None:
                 renderer.close()
 
@@ -187,5 +286,5 @@ class Preview(QObject):
 def shutdown():
     for job in list(done):
         job.cancel()
-    for group in (pool, thumb_pool):
+    for group in (pool, thumb_pool, title_pool, title_samples):
         group.shutdown(wait=True, cancel_futures=True)

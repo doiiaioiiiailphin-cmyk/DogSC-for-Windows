@@ -51,7 +51,7 @@ def summary(state, progress, enabled):
     if state == "full":
         return tr("缓存达上限")
     if progress > 0:
-        return tr("准备 %d%%") % int(progress*100) if progress >= .01 else tr("准备 <1%")
+        return tr("已准备 %@").replace("%@", _percentage(progress))
     if state == "battery":
         return tr("已暂停")
     return tr("准备中" if state == "rendering" else "导出偏好")
@@ -65,7 +65,9 @@ def _state(status, progress, frames=None):
         "mixing": "正在准备成片", "rendering": "正在准备画面",
     }.get(status)
     if status == "rendering" and frames:
-        return tr("渲染中 · %d / %d 帧") % frames
+        return tr("已准备 %@ · 渲染中 %d 帧").replace("%@", _percentage(progress)).replace("%d", str(frames[0]))
+    if status == "partial":
+        return tr("已准备 %@，其余画面将在导出时渲染").replace("%@", _percentage(progress))
     if message and status not in ("rendering","battery","busy","full"):
         return tr(message)
     if progress >= 1:
@@ -261,6 +263,8 @@ class ExportPreferences(Sheet):
         if enabled and self.project["duration"] < 10:
             state = "short"
         if self._last_status == (state, progress):
+            if state == "rendering" and not self.edited:
+                self._set_status(_state(state, progress, getattr(self.background,"rendering_frames",None)))
             return
         update = self._last_status is not None
         self._last_status = (state, progress)

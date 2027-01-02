@@ -87,8 +87,9 @@ def check(program, native=False):
         tools = packets[-1]["result"]["tools"]
         names = {tool["name"] for tool in tools}
         required = {"app_status", "app_launch", "project_list", "project_create", "project_open",
-                    "timeline_get", "timeline_cut", "marker_add"}
-        if len(tools) != 44 or len(tools) != len(names) or not required <= names:
+                    "timeline_get", "timeline_cut", "marker_add", "recording_prepare", "recording_control",
+                    "title_read", "title_create", "sticker_list", "video_export"}
+        if len(tools) != 56 or len(tools) != len(names) or not required <= names:
             raise RuntimeError("MCP tool declarations missing or duplicated")
         print(f"MCP OK · {len(tools)} tools")
         if errors:

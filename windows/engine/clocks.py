@@ -102,7 +102,9 @@ def track_range(clip, role, *, path=None):
     if path.suffix.lower() in MediaPool.STILL:
         return TrackRange()
     ref = (clip.get("sync") or {}).get(role) or {}
-    stop = None if ref.get("sourceTimeScale") or ref.get("syncAnchors") else ref.get("sourceEndTime")
+    # Measure independently of manual points. Removing a legacy calibration
+    # must restore the clock immediately, including on an already open stream.
+    stop = None if ref.get("sourceTimeScale") else ref.get("sourceEndTime")
     try:
         stat = path.stat()
     except OSError:

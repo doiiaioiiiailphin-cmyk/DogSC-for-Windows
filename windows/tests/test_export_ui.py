@@ -92,6 +92,32 @@ class ExportUITests(unittest.TestCase):
         self.host.deleteLater()
         QApplication.processEvents()
 
+    def test_assistant_export_receipt_cannot_cross_threads_or_replace_a_file(self):
+        from studio.agent_export import perform
+        from studio.connector import revision
+        w = self.host
+        with self.assertRaises(ValueError):
+            perform(w, "video_export", dict(revision="stale"), "thread")
+        rev = revision(w.doc)
+        with self.assertRaises(ValueError):
+            perform(w, "video_export", dict(revision=rev, name="../unsafe"), "thread")
+        args = dict(revision=rev, name="demo")
+        first = self.root/"demo.mp4"
+        first.write_bytes(b"preserve")
+        job = perform(w, "video_export", args, "thread")
+        self.assertEqual(job["state"], "exporting")
+        self.assertEqual(perform(w, "video_export", args, "thread")["exportId"], job["exportId"])
+        receipt = dict(exportId=job["exportId"], waitSeconds=10.)
+        with self.assertRaises(ValueError):
+            perform(w, "video_export_cancel", receipt, "other")
+        result = perform(w, "video_export_status", receipt, "thread")
+        self.assertEqual(result["state"], "completed", result)
+        self.assertEqual(first.read_bytes(), b"preserve")
+        output = Path(result["path"])
+        self.assertTrue(output.is_file())
+        output.rename(output.with_suffix(".bak"))
+        self.assertEqual(perform(w, "video_export_status", receipt, "thread")["state"], "unavailable")
+
     def test_preferences_cancel_apply_default_and_undo(self):
         from studio.attribute_sheet import _SheetBackdrop
         w = self.host

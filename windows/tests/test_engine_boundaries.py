@@ -99,6 +99,22 @@ class BoundaryTests(unittest.TestCase):
         self.assertAlmostEqual(pitch(result[:7680]), 415, delta=5)
         self.assertFalse(np.any(result[7680:]))
 
+    def test_clock_relative_anchor_preserves_legacy_absolute_and_cache_identity(self):
+        from engine.clocks import TrackRange
+        from engine.cache_store import playback_sync
+        from formats.project import _sync
+        clock = TrackRange(0., 9., 0., 5.)
+        ref = dict(sourceEndTime=10., syncAnchors=[dict(sourceTime=7., offset=.1)])
+        clip = {"in":0., "start":0., "duration":10., "speed":1., "sync":{"camera":_sync(ref)}}
+        self.assertAlmostEqual(stamp(clip, "camera", 7., clock), 7.1)
+        ref["syncAnchorsRelativeToClock"] = True
+        clip["sync"]["camera"] = _sync(ref)
+        self.assertAlmostEqual(stamp(clip, "camera", 7., clock), 6.7)
+        clip["sync"]["camera"]["syncAnchors"][0]["offset"] = 0.
+        self.assertAlmostEqual(stamp(clip, "camera", 7., clock), 6.6)
+        self.assertEqual(playback_sync(clip)["camera"], _sync(dict(sourceEndTime=10.)))
+        self.assertTrue(clip["sync"]["camera"]["syncAnchors"])
+
     def test_camera_and_audio_clock_slope_boundary(self):
         song = tone(self.folder / "clock.wav", 560, seconds=2.)
         clip = dict(start=.1, duration=1.2, path="", microphone=song, speed=1.,
@@ -177,6 +193,26 @@ class BoundaryTests(unittest.TestCase):
             self.assertGreater(original[y-15:y+15, x-15:x+15].std(), 90.)
             self.assertLess(blurred[y-15:y+15, x-15:x+15].std(), 30.)
             np.testing.assert_array_equal(blurred[:20, :20], original[:20, :20])
+
+    def test_quiet_system_boost_follows_audible_microphone(self):
+        from engine.audio import _calibrate, _plan
+        from engine.loudness import SourceProcessor
+        system = tone(self.folder/"quiet.wav", 1000, amplitude=.007)
+        voice = tone(self.folder/"voice.wav", 1000, amplitude=.1)
+        muted = tone(self.folder/"silence.wav", 1000, amplitude=0.)
+        p = document("", system)
+        p["style"].update(match_loudness=True, system_volume=1., mic_volume=1.)
+        for mic, expected in ((voice, 1.), (muted, 10**(24/20)), (None, 10**(24/20))):
+            p["clips"][0]["microphone"] = mic
+            calibrated = _calibrate(_plan(p, 0., 2.), None)
+            s = next(s for s in calibrated if s.role == "system")
+            self.assertAlmostEqual(s.calibration, 10**(24/20))
+            self.assertAlmostEqual(s.volume*s.calibration, expected)
+        block = np.ones((2, 4800), np.float32)
+        processor = SourceProcessor(10**(24/20))
+        limited = processor.process(block)
+        self.assertLessEqual(float(limited.max()), .841401)
+        np.testing.assert_array_equal(limited[0], limited[1])
 
     def test_programme_meter_has_reference_gates_and_peak_limit(self):
         for amplitude, expected in ((1., 0.), (.1, -20.), (.01, -40.), (.0001, None)):

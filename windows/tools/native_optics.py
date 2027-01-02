@@ -20,7 +20,7 @@ CXX=ROOT/"native-optics"
 TARGET=ROOT/"engine"/"DogSCOptics.dll"
 HASHES={
     "ScreenOpticsRenderer.swift":"e105e69c6dccd1353c9ddf6aabd23ce2757e9674ece60335cbdf2617ffa39d04",
-    "SharedFrameRenderer.swift":"000afde64b75d30781321d3e522733957233ce564845a852850c01d47215c583",
+    "SharedFrameRenderer.swift":"56cb30a23880c6333e8e483f3fc10cb987b85fcdfb99312956e87497394f7299",
 }
 
 

@@ -470,6 +470,7 @@ private struct WireWork:Decodable {
     let spans:[[Double]]
     let targets:[[String]]?
     let processedCuts:Int?
+    let reviewedTime:Double?
     let commit:[[Double]]?
     let removed:[[Double]]?
     func native(for view:WireView)->AgentTimelineWork? {
@@ -489,6 +490,9 @@ private struct WireWork:Decodable {
                          phase:state,spans:spans.map{.init(start:$0[0],end:$0[1])},
                          revision:revision,targets:(targets ?? []).map{HostAgent.EditorSelection($0)},
                          processedCuts:processedCuts)
+        if let reviewedTime, method == "canvas.review", reviewedTime >= 0, reviewedTime < duration {
+            result.reviewedTime = reviewedTime
+        }
         if let commit {
             result.commit = .init(revision:view.revision,duration:view.duration,
                                   spans:commit.map{.init(start:$0[0],end:$0[1])})

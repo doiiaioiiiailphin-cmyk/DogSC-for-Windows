@@ -76,9 +76,13 @@ class TitleTile(QAbstractButton):
         data=QMimeData()
         data.setData(TITLE_MIME,self.face.encode("ascii"))
         drag.setMimeData(data)
-        drag.setPixmap(self.grab())
-        drag.setHotSpot(event.pos())
+        pixmap,hotspot=self.drag_preview(event.pos())
+        drag.setPixmap(pixmap)
+        drag.setHotSpot(hotspot)
         drag.exec(Qt.DropAction.CopyAction)
+
+    def drag_preview(self,pos):
+        return self.grab(),pos
 
     def paintEvent(self, event):
         # TitleSample is a fixed original preview. Keep its lettering and
@@ -228,27 +232,8 @@ def tool_row(text,name,fn):
 
 
 def build_titles(ui):
-    content=panel()
-    body=col(content,(12,14,12,14),0)
-    body.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
-    body.addWidget(tool_row("添加标题","text",lambda:ui.createTitle.emit(dict(text=tr("输入标题"),face="bold"))))
-    body.addSpacing(16)
-    grid=QGridLayout()
-    grid.setSpacing(7)
-    grid.setContentsMargins(0,0,0,0)
-    for i,face in enumerate(FACES):
-        grid.addWidget(TitleTile(ui,face),i//2,i%2)
-    body.addLayout(grid)
-    body.addSpacing(16)
-    body.addWidget(tool_row("添加贴图","photoAdd",lambda:ui.action.emit("insert_sticker")))
-    body.addSpacing(11)
-    body.addWidget(tool_row("柔化或突出","spotlight",lambda:ui.action.emit("blur")))
-    body.addSpacing(11)
-    ui.clips=ClipList(ui)
-    body.addWidget(ui.clips)
-    body.addStretch()
-    view=scroll(content)
-    view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    ui.body.addWidget(view,1)
+    from .title_shelf import TitleShelf
+    ui.title_shelf=ui.clips=TitleShelf(ui)
+    ui.body.addWidget(ui.title_shelf.view,1)
 
 

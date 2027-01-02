@@ -181,6 +181,53 @@ class TestSegmentPanel(unittest.TestCase):
         self.ui.inputs[k].click()
         QTest.qWait(15)
 
+    def test_prepared_title_sections_leave_with_the_clip_tab(self):
+        from PySide6.QtWidgets import QPushButton
+        from studio import title_design, title_scenes
+        from studio.committing_text import CommittingTextField
+        from studio.ink_library import add_sticker
+
+        ui = self.ui
+        ui.prepare_title_sections()
+        self.assertTrue(until(lambda: len(ui._title_sections) == 4))
+        scene = title_design.template("flipTime")
+        parts = title_scenes.prepare(
+            self.d.data, self.w.resources, self.w.cache_dir, scene, 2.,
+            personal=False, draft=True,
+            proxy=title_scenes._bundled_preview(scene, self.w.resources),
+        )
+        # The bundled preview is sufficient for testing the view hierarchy.
+        parts[0][0].pop("_title_pending")
+        title = title_scenes.commit(self.d, parts, 2., personal=False)[0]
+        self.w.changed_selection()
+
+        def check(count):
+            QTest.qWait(20)
+            fields = [f for f in ui.findChildren(CommittingTextField) if f.isVisible()]
+            buttons = [b for b in ui.findChildren(QPushButton)
+                       if b.isVisible() and b.text() in ("编辑样式", "存为模板")]
+            self.assertEqual(len(fields), 2 * count)
+            self.assertEqual(len(buttons), 2 * count)
+            if count:
+                self.assertIn(ui.inputs["title_style"], buttons)
+                self.assertTrue(ui.inputs["title_sound"].isVisible())
+                self.assertEqual(ui.inputs["title_style"].mapTo(ui.content, QPoint()).x(), 16)
+
+        check(1)
+        ui.inputs["clip_panes"].buttons[True].click()
+        check(0)
+        ui.inputs["clip_panes"].buttons[False].click()
+        check(1)
+        self.select(0)
+        check(0)
+        arrow = add_sticker(self.w, "ink.arrow.sketch")
+        self.assertIsNotNone(arrow)
+        check(0)
+        for item in (title, arrow, title, arrow):
+            self.d.choose(item)
+            self.w.changed_selection()
+            check(int(item is title))
+
     def test_windows_mockup_label_appearance_and_text(self):
         from studio.inspector_cards import frame_choice,frame_defaults
         ui=self.ui
@@ -404,6 +451,35 @@ class TestSegmentPanel(unittest.TestCase):
         self.assertEqual(ui.page,"home")
         self.assertEqual(self.d.selection,[])
         self.assertFalse(ui.segment_tabs.isVisible())
+
+    def test_motion_returns_to_the_scrolled_clip_before_first_frame(self):
+        ui = self.ui
+        self.addCleanup(app.setProperty, "dogsc.reducedMotion", app.property("dogsc.reducedMotion"))
+        app.setProperty("dogsc.reducedMotion", False)
+        self.addCleanup(ui.viewport.setMaximumHeight, ui.viewport.maximumHeight())
+        ui.viewport.setMaximumHeight(330)
+        QTest.qWait(50)
+        bar = ui.viewport.verticalScrollBar()
+        row = ui.home_rows["motion"]
+        bar.setValue(row.mapTo(ui.content, QPoint()).y() - 125)
+        offset = bar.value()
+        self.assertGreater(offset, 0)
+        origin = row.mapTo(ui, QPoint(34, row.height() // 2))
+        row.click()
+        layer = ui.navigation
+        self.assertEqual(layer.origin, origin)
+        layer.animation.setCurrentTime(layer.animation.duration())
+        self.assertEqual(ui.back.property("accessibilityIdentifier"), "editor.segment.back")
+        ui.back.click()
+        self.assertEqual(ui.page, "clip")
+        self.assertIs(ui.item, self.clips[0])
+        self.assertEqual(bar.value(), offset)
+        self.assertEqual(layer.origin, origin)
+        layer.animation.setCurrentTime(layer.animation.duration())
+        QTest.qWait(30)
+        self.assertEqual(bar.value(), offset)
+        row = ui.home_rows["motion"]
+        self.assertEqual(row.mapTo(ui, QPoint(34, row.height() // 2)), origin)
 
     def test_audio_is_local_and_saves(self):
         ui=self.ui

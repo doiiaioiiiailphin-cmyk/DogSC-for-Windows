@@ -34,7 +34,7 @@ class AttributeTests(unittest.TestCase):
     def test_source_singleton_groups_and_non_destructive_native_dialog(self):
         doc = self.d
         copied = doc.copy_selection(doc.data["clips"][:1])
-        self.assertEqual(copied["groups"], ["背景、布局与样机", "光标样式与运动", "摄像头样式",
+        self.assertEqual(copied["groups"], ["背景、布局与样机", "旋转与调平", "光标样式与运动", "摄像头样式",
                                             "运镜样式与镜头效果", "音量与静音"])
         self.assertEqual(doc.copy_selection(doc.data["clips"][:2])["groups"], [])
         before = doc._snapshot()
@@ -46,7 +46,7 @@ class AttributeTests(unittest.TestCase):
         sheet.select_all.click()
         self.assertEqual(sheet.selected(), [])
         self.assertFalse(sheet.apply.isEnabled())
-        sheet.fields[1][0].click()
+        next(field for field, keys in sheet.fields if "光标样式与运动" in keys).click()
         self.assertEqual(sheet.selected(), ["光标样式与运动"])
         sheet.select_all.click()
         self.assertEqual(sheet.selected(), copied["groups"])
@@ -176,7 +176,7 @@ class AttributeTests(unittest.TestCase):
         self.assertEqual(payload["groups"],["位置与大小","不透明度"])
         self.assertFalse(eligible(d,payload,[video]))
         payload=d.copy_selection([video])
-        self.assertEqual(payload["groups"],["位置与大小","不透明度","形状与圆角","画面取景","摄像头模式","音量"])
+        self.assertEqual(payload["groups"],["位置与大小","旋转与调平","不透明度","形状与圆角","画面取景","摄像头模式","音量"])
 
     def test_project_reopen_preserves_pasted_positions_masks_and_target_text(self):
         with tempfile.TemporaryDirectory(prefix="dogsc-attributes-") as td:

@@ -8,11 +8,17 @@ def _number(value,default):
     return float(value) if isinstance(value,(int,float)) and -1e12<value<1e12 and isfinite(value) else default
 
 
-def aspect(item,canvas_ratio):
+def original_aspect(item,canvas_ratio):
     """Source height / width; the circular mask is square but the source is not."""
     width=max(.001,_number(item.get("w"),.32))
     inferred=_number(item.get("h"),.22)/(width*canvas_ratio)
     return max(.001,min(100.,_number(item.get("video_aspect"),inferred)))
+
+
+def aspect(item,canvas_ratio):
+    source=original_aspect(item,canvas_ratio)
+    turn=(item.get("media_rotation") or {}).get("quarterTurns",0)
+    return 1./source if turn % 2 else source
 
 
 def corner(item,canvas_ratio):
@@ -29,7 +35,7 @@ def geometry(item,canvas_ratio,*,width=None,shape=None,radius=None):
     mask=1. if shape=="circle" else source
     amount=corner(item,canvas_ratio) if radius is None else min(.5,max(0.,radius))
     points=w*min(1.,source)*1080*max(1.,canvas_ratio)
-    return dict(w=w,h=w*mask*canvas_ratio,shape=shape,video_aspect=source,
+    return dict(w=w,h=w*mask*canvas_ratio,shape=shape,video_aspect=original_aspect(item,canvas_ratio),
                 mask_radius=amount,radius=amount*points if shape=="rounded" else 0.,
                 preserve_aspect=True,fit="cover")
 

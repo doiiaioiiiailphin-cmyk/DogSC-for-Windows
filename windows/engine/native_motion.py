@@ -93,7 +93,7 @@ def envelope(data,item,playhead,width,x=-100.,y=-100.,node=-1,drag=False,frozen=
 
 def projected(data,playhead,elapsed,aspect,reduced=False):
     snapshot=_cached(_key(data),None)
-    out=(c.c_double*112)()
+    out=(c.c_double*116)()
     end=_api()[1](snapshot.handle,playhead,elapsed,aspect,reduced,out,len(out))
     if end<=0:raise EngineError("屏幕 3D 预览生成失败。")
     return end,tuple(out)
@@ -109,7 +109,7 @@ def texture(image,name,t):
     sw,sh=image.width()*scale,image.height()*scale
     with painting(result) as p:
         p.drawImage(QRectF((w-sw)/2,(h-sh)/2,sw,sh),image)
-    f=[0.]*112
+    f=[0.]*116
     f[39:42]=.8,.5,_TEXTURE.index(name)
     f[100:106]=w/2,h/2,1.,0.,w/2,h/2
     f[108]=zoom

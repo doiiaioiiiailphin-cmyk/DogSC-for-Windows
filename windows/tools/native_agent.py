@@ -4,12 +4,12 @@ from hashlib import sha256
 from native_motion import ROOT
 
 PINS = {
-    "Agent/AgentTimelineWork": "46a04bb5fda052a78fbbca76366a4a28ea5152e6a6722f27fcd468c7e29e6671",
-    "Agent/AgentBridgeServer": "73aeddec92168f04ddd83ef23c18b927f557b5f2735075b6d176b4fead44e76c",
-    "Editor/Timeline/EditorTimelineAgentFeedback": "b97306788cd0ed380bcdcfa648b2f421acb8c73e43f965893cec966086f82d12",
-    "Editor/Timeline/EditorTimelineOverlayTracks": "2ccd1448631a0a56d906d65bffe18e51f3315772ceac10bc702b60d3e0c8c543",
+    "Agent/AgentTimelineWork": "f1759d8421d6dab90776c9d0890df5a339969abd75a384934667ede8fcc89760",
+    "Agent/AgentBridgeServer": "fce0f59a894608be657084833498b9aa258f7b923fc1e00e1b6e5e15e9a575a5",
+    "Editor/Timeline/EditorTimelineAgentFeedback": "c4d381e1f84330c44cecafb2c707aab0ddcf9b10f7670def319110aff57cc316",
+    "Editor/Timeline/EditorTimelineOverlayTracks": "32f2d000be14501a3751c4f07ef568f66f4f71a0286fc7fdc99a803ce57227a7",
     "Editor/Timeline/EditorTimelineView": "d4ec012684d7202ca4f32844c80b79f3a3589b4ae3c03372893c4aa0f1751457",
-    "Editor/Timeline/AgentTimelineInk": "6d45bc1cd63a92dbd8a079336630817b3286730fe71910cd5d653733ea006764",
+    "Editor/Timeline/AgentTimelineInk": "58fe1d11b07e11de64be21dbee0ad0c3970177ae353d940318615c018ba02857",
     "Editor/Timeline/EditorTimelineOverview": "7501ce67b0bbe28a21c236ca25510b43b9621622f58f4a4345d9c7a941a4197a",
     "Editor/Timeline/EditorTimelineClipGeometry": "7b232194819ee333606264a141a49e78989717765c5c59a7ad91c888d4816999",
     "MediaEngine/CursorAssetLibrary": "a3f2b8e0fadceeaa693d3425d06d1c9d27717f460628d9c0e85d6aacd844d269",
@@ -37,16 +37,19 @@ def render_agent(obj):
     # Keep the original functions intact. Only the target framework types and
     # namespace are supplied by the host. No macOS files are modified.
     source=(ROOT/"native-core"/"AgentTimeline.swift.in").read_text("utf-8")
+    marker = (ROOT.parent/"dogsc/Sources/DogSCApp/Editor/Timeline/EditorTimelineRecordingMarkers.swift").read_text("utf8")
+    height = marker.split("struct TimelineMarkerStrip {",1)[1].splitlines()[1]
+    source += "\nprivate enum TimelineMarkerStrip {\n"+height+"\n}\n"
     for name,text in {
-        "WORK":work(7,89),"CLOCK":server(264,269),"STEP":server(1809,1847),
-        "OVERVIEW":work(107,149),
+        "WORK":work(7,99),"CLOCK":server(272,277),"STEP":server(1974,2012),
+        "OVERVIEW":work(117,159),
         "MARKS":overview(17,23),
-        "JOINS":work(286,299),
-        "REPORT":server(707,754),
-        "ACTION":feedback(4,16),"CONTEXT":feedback(20,326),
+        "JOINS":work(343,356),
+        "REPORT":server(770,834),
+        "ACTION":feedback(4,16),"CONTEXT":feedback(20,327),
         "CLIPS":geometry(4,65),"VIEWPORT":viewport(389,426),
-        "INK":ink(7,205),"ANIMATION":ink(207,241),"POINTER":ink(245,501),
-        "OUTLINE":outline(13,25),"INSET":metrics(2248,2248),"PALETTE":colors(22,23)
+        "INK":ink(7,205),"ANIMATION":ink(207,241),"POINTER":ink(245,504),
+        "OUTLINE":outline(13,25),"INSET":metrics(2257,2257),"PALETTE":colors(22,23)
     }.items():
         assert source.count("@"+name+"@")==1
         source=source.replace("@"+name+"@",text)

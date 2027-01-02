@@ -17,19 +17,19 @@ _CLOCK = Fraction(1, _RATE)
 _CEILING = .84140
 
 
-def integrated(hops):
+def integrated(hops, floor=-42.):
     """100 ms mean square samples, summing the two channel energies."""
     if len(hops) < 4:
         return None
     energy = np.convolve(hops, [.25] * 4, mode="valid")
-    if (energy > 10 ** ((-42 + .691) / 10)).sum() < 8:
+    if (energy > 10 ** ((floor + .691) / 10)).sum() < 8:
         return None
     passed = energy[energy > 10 ** ((-70 + .691) / 10)]
     gated = passed[passed > passed.mean() * .1]
     if not len(gated):
         return None
     value = -.691 + 10 * math.log10(gated.mean())
-    return value if math.isfinite(value) and value >= -42 else None
+    return value if math.isfinite(value) and value >= floor else None
 
 
 class Meter:
@@ -74,9 +74,54 @@ class Meter:
         self.source.push(frame)
         self._read()
 
+    def calibration(self, system=False):
+        """AudioLoudnessAnalyzer.Calibration, applied before track faders."""
+        self.source.push(None)
+        self._read()
+        measured = integrated(self.hops, -48. if system else -42.)
+        if measured is None:
+            return 1., self.peak > .01
+        boost = min(max(-16. - measured, 0.), 24. if system else 14.)
+        return 10 ** (boost / 20.), True
+
     def finish(self):
         self.source.push(None)
         self._read()
         measured = integrated(self.hops)
         gain = 1. if measured is None else 10 ** (min(-16. - measured, 14.) / 20.)
         return min(_CEILING / self.peak, gain) if self.peak > 0 else 1.
+
+
+class SourceProcessor:
+    """AudioSourceProcessor's linked stereo envelope and soft knee."""
+    _knee = .66834
+    _attack = math.exp(-1 / (.0008 * _RATE))
+    _release = math.exp(-1 / (.065 * _RATE))
+
+    def __init__(self, gain):
+        self.gain = min(16., max(0., gain))
+        self.envelope = 1.
+
+    def process(self, block):
+        scaled = block * self.gain
+        peak = np.max(np.abs(scaled), axis=0)
+        knee, span = self._knee, _CEILING - self._knee
+        if not np.isfinite(peak).all():
+            scaled[~np.isfinite(scaled)] = 0
+            peak = np.max(np.abs(scaled), axis=0)
+        envelope = self.envelope
+        if envelope >= .9999 and not (peak > knee).any():
+            return scaled
+        targets = (knee + .5 * span) / np.maximum(peak, knee + .5 * span)
+        attack, release = self._attack, self._release
+        weights = np.empty_like(peak)
+        for i, target in enumerate(targets.tolist()):
+            rate = attack if target < envelope else release
+            envelope = rate * envelope + (1. - rate) * target
+            weights[i] = envelope
+        self.envelope = envelope
+        scaled *= weights
+        hot = np.abs(scaled) > knee
+        values = scaled[hot]
+        scaled[hot] = np.copysign(knee + span * np.tanh((np.abs(values) - knee) / span), values)
+        return scaled

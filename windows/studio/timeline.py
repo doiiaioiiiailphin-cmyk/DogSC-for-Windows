@@ -190,7 +190,8 @@ class Timeline(QWidget):
         super().__init__(parent)
         self.doc = doc
         self.samples = samples
-        self.samples.ready.connect(self.update)
+        self._scrub_surface = None
+        self.samples.ready.connect(self._samples_ready)
         self.setObjectName("timeline")
         self.setAccessibleName(tr("时间线"))
         self.setMinimumHeight(132)
@@ -785,7 +786,37 @@ class Timeline(QWidget):
         finally:
             p.end()
 
-    def _paint(self,p):
+    def _samples_ready(self):
+        self._scrub_surface = None
+        self.update()
+
+    def _track_surface(self, p):
+        """Ruler and filmstrips stay still while the native playhead moves."""
+        monitor = getattr(self.window(), "monitor", None)
+        if (not (self._scrubbing or getattr(monitor, "scrubbing", False))
+                or self.doc._gesture is not None or self.incoming.item is not None
+                or self._marker_draft is not None or self.creation):
+            self._scrub_surface = None
+            return self._paint_tracks(p)
+        dpr = self.devicePixelRatioF()
+        key = (self.size(), dpr, self.doc.revision, tuple(self.doc.selection),
+               self.zoom, self.scroll, self.scroll_y, self.compression, self.show_tracks,
+               ink.dark, ink.language, self.hover_lane, self.hover_item,
+               tuple(self.cache_ranges), tuple(self.cache_inflight), self.cache_writing,
+               tuple(self.review_ranges), self.keys_expanded)
+        if self._scrub_surface is None or self._scrub_surface[0] != key:
+            surface = QPixmap(math.ceil(self.width()*dpr), math.ceil(self.height()*dpr))
+            surface.setDevicePixelRatio(dpr)
+            with QPainter(surface) as painter:
+                painter.setRenderHints(p.renderHints())
+                painter.setFont(p.font())
+                bounds = self._paint_tracks(painter)
+            self._scrub_surface = key, surface, bounds
+        _, surface, bounds = self._scrub_surface
+        p.drawPixmap(0, 0, surface)
+        return bounds
+
+    def _paint_tracks(self, p):
         self.gutter = ((146 if ink.language=="en" else
                        128 if any(k in self.available() and k not in self.doc.data["hidden"]
                                   for k in ("screen_effects","blur","camera_sync")) else 106)
@@ -913,6 +944,11 @@ class Timeline(QWidget):
         if self.max_y>0:
             pos = space*self.scroll_y/total
             pill(p,QRectF(w-5,top+pos,4,max(12,space**2/total)),ink.dim,2)
+        return top, bottom
+
+    def _paint(self, p):
+        w = self.width()
+        top, bottom = self._track_surface(p)
         if self.hover_enabled and self.hover_x is not None and self.hover_x>=self.left and not self.drag:
             self._hover_guide(p,bottom)
         if self.snap_line is not None and self.drag:
@@ -1237,7 +1273,8 @@ class Timeline(QWidget):
         path = rounded_path(area.intersected(bounds.adjusted(-8,0,8,0)),CORNER)
         p.save()
         p.setClipPath(path,Qt.ClipOperation.IntersectClip)
-        p.fillPath(path,QColor(ink.action) if selected else plate_color(key))
+        film = key=="sticker" and (e.get("path") or (e.get("design") or {}).get("motion"))
+        p.fillPath(path,QColor(ink.action) if selected and not film else plate_color(key))
         if key=="screen":
             # EditorTimelinePrimaryTrack.swift:105-125. The film is under
             # EditorSwapTiming.crossfade. The independent band uses fade.
@@ -1288,7 +1325,7 @@ class Timeline(QWidget):
                 p.setPen(QColor(ink.inverse if selected else ink.title))
                 bar = QRectF(view.left()+10,view.top(),view.width()-20,16)
                 p.drawText(bar,LEFT,p.fontMetrics().elidedText(title,Qt.TextElideMode.ElideRight,int(bar.width())))
-        elif key=="sticker" and e.get("path") and view.width()>=14:
+        elif film and view.width()>=14:
             self._frames(p,e,area,inserted=True)
             self._film_badges(p,e,view)
         else:
@@ -1402,6 +1439,9 @@ class Timeline(QWidget):
         elif e["id"] in self._source_ordinals:
             title,tint=self._source_names[e["source_id"]]
             name=tr("%@ · 第 %ld 段").replace("%@",title).replace("%ld",str(self._source_ordinals[e["id"]]))
+        elif e.get("title_scene_id"):
+            from .title_design import label_for
+            name = label_for(e)
         elif e.get("inserted_name"):
             name = e["inserted_name"]
         elif e.get("name"):
@@ -1435,13 +1475,20 @@ class Timeline(QWidget):
             aspect = 16/9
         density = p.device().devicePixelRatioF()
         duration = e["duration"]*e.get("speed",1.)
+        poster = None
+        if inserted and (e.get("design") or {}).get("motion"):
+            from engine.ink import thumbnail
+            poster = thumbnail(e["design"],e["w"],max(1,round(r.height()*2*density)))
+            if poster.isNull():
+                return
+            aspect = poster.width()/poster.height()
         fallback = None
         for offset,size,t in film_tiles(r.width(),r.height(),aspect,e.get("in",0.),duration,
                                         self.gutter-r.x(),self.width()-r.x(),inserted):
             left = nearest((r.x()+offset)*density)/density
             right = nearest((r.x()+offset+size)*density)/density
             box = QRectF(left,nearest(r.top()*density)/density,max(1/density,right-left),r.height())
-            image = cached_frame(self.samples,e["path"],t,inserted)
+            image = poster if poster is not None else cached_frame(self.samples,e["path"],t,inserted)
             if image is None and getattr(self.samples,"waiting",None):
                 if fallback is None:
                     fallback=filmstrip_neighbors(self.samples,e["path"],e.get("in",0.),duration,inserted)
@@ -2291,7 +2338,13 @@ class Timeline(QWidget):
             target="screen" if kind=="movement" else timeline_drop.media_target(self,pos,kind)
             if target is None:
                 continue
-            at=timeline_drop.insertion_time(self.doc,t) if target=="screen" and kind not in ("movement","title") else t
+            if kind=="title":
+                from .timeline_incoming import title_time
+                at=title_time(self.doc,item,target,t)
+                if at is None:
+                    continue
+            else:
+                at=timeline_drop.insertion_time(self.doc,t) if target=="screen" and kind!="movement" else t
             yield (kind,item,at,target,span)
 
     def _clear_drop(self,*,committed=False,restore_layout=True):
@@ -2340,6 +2393,10 @@ class Timeline(QWidget):
                 self.dropMovement.emit(source,t)
             elif kind=="title":
                 spec=source.spec()
+                if "title_scene_id" in spec:
+                    spec["on_main"]=target=="screen" and source.main
+                elif "title_template" in spec:
+                    spec["on_main"]=None if target=="screen" else False
                 layer=timeline_drop.lane_number(target,"layer")
                 if layer is not None:
                     spec=spec|dict(layer=layer)

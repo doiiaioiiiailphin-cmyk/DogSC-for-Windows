@@ -58,11 +58,19 @@ def _reference(clip, role, window):
     stop = float(stop) if stop is not None else window.end
     end = window.end
     anchors = ref.get("syncAnchors") or ()
+    relative = ref.get("syncAnchorsRelativeToClock") is True
+    if relative and not any(a["offset"] for a in anchors):
+        anchors = ()
     change = window.transition
-    if (change is not None and not ref.get("sourceTimeScale") and not anchors
+    if (change is not None and not ref.get("sourceTimeScale") and (relative or not anchors)
             and max(source, window.start) < change < end and 0 < stop - end <= 10):
-        anchors = ({"sourceTime": change + lead - source, "offset": 0.},
-                   {"sourceTime": stop + lead - source, "offset": end - stop})
+        clock = ({"sourceTime": change + lead - source, "offset": 0.},
+                 {"sourceTime": stop + lead - source, "offset": end - stop})
+        # TimelineMediaPlan adds the independent clock and manual curves
+        # at every change of slope, on the primary source clock before edits.
+        times = sorted({a["sourceTime"] for a in (*anchors, *clock)})
+        anchors = tuple({"sourceTime": t, "offset": _correction(clock, t) + _correction(anchors, t)}
+                        for t in times)
         end = stop
     # MediaTimelinePlacement accounts for missing lead before applying the
     # time scale. The nominal eligibility window is independent of anchors.

@@ -5,7 +5,7 @@ from copy import deepcopy
 from math import ceil
 
 from PySide6.QtCore import QEvent, QObject, QRectF, QSignalBlocker, Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QGraphicsDropShadowEffect, QPushButton, QSplitter, QSplitterHandle,
     QToolButton, QWidget,
@@ -136,6 +136,10 @@ class _FloatSurface:
                 x += self.text_width
             if self.chevron:
                 glyph(painter, "chevronDown", QRectF(x + 5, (BUTTON - 9) / 2, 9, 9), ink.mark)
+            if color_hex := self.property("inkSample"):
+                painter.setPen(QPen(chrome(.18), .75))
+                painter.setBrush(QColor(color_hex))
+                painter.drawEllipse(area.center(), 7.125, 7.125)
             if self.isDown():
                 draw_plate(painter, self, "toolbar", pressed=True, radius=7)
 
@@ -271,6 +275,9 @@ class _Actions(FloatBar):
             self.content.addWidget(self.slider_area)
             self.content.addWidget(_Separator())
             self._button("duplicate", "", "duplicate", "复制", self.duplicate)
+        elif kind == "ink":
+            from .ink_quick import InkActions
+            self.ink_actions = InkActions(self, item, _Separator)
         elif kind == "sticker":
             self._button("entrance", "", "", "选择贴图动画", self.animation_menu, chevron=True)
             self.buttons["entrance"].setAccessibleName(tr("贴图动画"))
@@ -324,6 +331,8 @@ class _Actions(FloatBar):
                 if raw != self.slider._precise:
                     with QSignalBlocker(self.slider):
                         self.slider.setValue(raw)
+        elif kind == "ink":
+            self.ink_actions.refresh(item, animate)
         elif kind == "sticker":
             from .sticker_inspector import ENTRANCE
             choice = ENTRANCE.get(_entrance(item), "无")
@@ -527,5 +536,6 @@ class CanvasQuick(QObject):
         point = handle(item) if handle else None
         if point is not None:
             bounds = bounds.united(QRectF(point.x() - 9, point.y() - 9, 18, 18))
-        return "sticker", bounds
+        from engine.ink import is_ink
+        return ("ink" if is_ink(item) else "sticker"), bounds
 

@@ -153,6 +153,25 @@ class CaptureMediaTests(unittest.TestCase):
             np.testing.assert_allclose(framing.crop,crop)
             self.assertLessEqual(len(framing._samples),24)
 
+    def test_sub_jitter_resume_reanchors_both_tracks(self):
+        clock = Timeline()
+        clock.start(TICKS)
+        clock.pause(2*TICKS)
+        clock.resume(4*TICKS)
+        clock.stop(5*TICKS)
+        for channels, rate in ((1, 44100), (2, 48000)):
+            with self.subTest(channels=channels):
+                out = AudioWriter(self.folder/f"seam-{channels}.m4a", rate, channels)
+                data = np.zeros((rate, channels), np.float32)
+                try:
+                    # A short packet before pause used to shift all following
+                    # data by 32 samples, within the normal jitter tolerance.
+                    out.consume(AudioSample(data[:-32], TICKS, False), clock)
+                    out.consume(AudioSample(data, 4*TICKS, False), clock)
+                    self.assertEqual(out.count, 2*rate)
+                finally:
+                    out.close()
+
     def test_aac_cut_and_silence(self):
         for channels, rate in ((1, 44100), (2,48000)):
             with self.subTest(channels=channels):

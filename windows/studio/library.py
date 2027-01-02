@@ -22,6 +22,7 @@ SECTIONS = {
     "media": ("素材", "film"),
     "titles": ("标题", "text"),
     "captions": ("字幕", "subtitle"),
+    "stickers": ("贴图", "stickers"),
     "music": ("配乐", "waveform"),
     "assistant": ("助手", "sparkle"),
 }
@@ -148,8 +149,9 @@ class Rail(QWidget):
         self.strip.setGeometry(0, 0, self.width(), height)
         compact = height < 380
         gap = 4 if compact else 8
-        cell = min(55, max(30, (height - 18 - 4 * gap) // 5))
-        self.overflow = max(0, 18 + 5 * cell + 4 * gap - height)
+        count = len(self.buttons)
+        cell = min(55, max(30, (height - 18 - (count-1)*gap) // count))
+        self.overflow = max(0, 18 + count*cell + (count-1)*gap - height)
         self.scroll_offset = min(self.overflow, self.scroll_offset)
         for i, b in enumerate(self.buttons.values()):
             b.compact = compact
@@ -291,6 +293,9 @@ class Library(QWidget):
             self._captions()
         elif self.section == "titles":
             self._titles()
+        elif self.section == "stickers":
+            from .ink_library import build_stickers
+            build_stickers(self)
         elif self.section == "assistant":
             self._assistant(check_local=not restoring)
 

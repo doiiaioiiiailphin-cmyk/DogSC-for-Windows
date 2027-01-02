@@ -11,12 +11,12 @@ ROOT=Path(__file__).resolve().parents[1]
 SRC=ROOT.parent/"dogsc"/"Sources"
 MEDIA=SRC/"DogSCApp"/"MediaEngine"
 PINNED={
-    "EditorCanvasPreview+Manipulation":"aeb361243ba3b76ca72d72d1e902d11ad6d640ac4cc037ba4d62ec8a04a0fa72",
+    "EditorCanvasPreview+Manipulation":"d7c71ee1784ae763f5206597f7a7c9131d36fb5f9aacf5a2d05ba91ba3b70dec",
     "SharedFrameBackgroundRenderer":"e5cfc2f9e621edadb8eeac9c7726e72380d7deaefc8a04b70aa3f9817c671435",
     "SharedFrameChromeRenderer":"18f92bb8529b8bf22be5e61dba5ee294c6b5be24c5ed9c514639ed1a826c6519",
-    "SharedFrameRenderer":"000afde64b75d30781321d3e522733957233ce564845a852850c01d47215c583",
+    "SharedFrameRenderer":"56cb30a23880c6333e8e483f3fc10cb987b85fcdfb99312956e87497394f7299",
     "ContinuousCornerMask":"7ed6288a34d8b311d7e974da14f01f967b51ea8629dbd9a5753175db9765aefb",
-    "FrameScene":"e52fe25077c6b3fc1530514149c25e9be34a610f8930c74776e079b4be23fac6",
+    "FrameScene":"a3ad2295db29fc96ae831f1503f25adda9d43755bbf3420be0ace3f6ca985565",
 }
 
 

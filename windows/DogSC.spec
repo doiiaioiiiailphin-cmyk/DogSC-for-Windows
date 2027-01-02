@@ -18,6 +18,7 @@ files = [
     (str(resources/'AppIconMaster.png'), 'Resources'),
     (str(resources/'Support'/'AppreciationCode.jpg'), 'Resources/Support'),
     (str(resources/'Support'/'FolderArt'), 'Resources/Support/FolderArt'),
+    (str(resources/'Support'/'TitleScenes'), 'Resources/Support/TitleScenes'),
     (str(resources/'en.lproj'/'Localizable.strings'), 'Resources/en.lproj'),
     (str(resources/'zh-Hans.lproj'/'Localizable.strings'), 'Resources/zh-Hans.lproj'),
     (str(resources/'Agent'), 'Resources/Agent'),

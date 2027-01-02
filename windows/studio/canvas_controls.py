@@ -10,6 +10,7 @@ from PySide6.QtGui import QPainterPath, QPolygonF, QTransform
 from engine import native_canvas as native
 from engine.native_motion import geometry as tilt_geometry
 from engine.stickers import is_sticker
+from engine.ink import is_ink, edit_handles
 from engine import video_layout
 from engine.drawing import shaped
 from ui_motion import Motion, continuous
@@ -55,6 +56,8 @@ class Shape:
     frame: tuple = ()
     automatic: bool = False
     inserted: bool = False
+    ink_pose: tuple = ()
+    ink_handles: tuple = ()
 
     def hit(self, pos):
         def distance(pt):
@@ -63,6 +66,10 @@ class Shape:
             return "puck"
         if self.handle is not None and distance(self.handle)<=(13 if self.kind=="sticker" else 16):
             return "rotate"
+        if self.ink_handles:
+            dist, idx = min((distance(pt), i) for i,(pt,_) in enumerate(self.ink_handles))
+            if dist <= (11 if len(self.ink_handles)==8 else 12 if idx==2 else 13):
+                return "ink"+str(idx)
         radius = 15 if self.kind=="mask" else 13
         hits = [(distance(p),i) for i,p in enumerate(self.grips)
                 if max(abs(pos.x()-p.x()),abs(pos.y()-p.y()))<=radius]
@@ -84,6 +91,9 @@ class Gesture:
     time: float | None = None
     gaps: tuple = ()
     magnification: float = 0.
+    anchor: native.MotionAnchor | None = None
+    handle: QPointF | None = None
+    projected_guides: tuple = ()
 
 
 class CanvasControls:
@@ -209,15 +219,25 @@ class CanvasControls:
             g = native.geometry(5,w,h,0,0,*spec)
             t = QTransform().translate(center.x(),center.y()).rotate(spec[4])
             path = t.map(continuous(QRectF(-spec[2]/2,-spec[3]/2,spec[2],spec[3]),6))
-            return Shape("sticker",ident,path,tuple(point(g,i)+origin for i in range(2,10,2)),
-                         pivot=center,handle=point(g)+origin)
+            shape = Shape("sticker",ident,path,tuple(point(g,i)+origin for i in range(2,10,2)),
+                          pivot=center,handle=point(g)+origin)
+            if is_ink(item):
+                shape.ink_pose = center, spec[2]/(1920*item["w"])
+                handles = edit_handles(item, (w,h), *shape.ink_pose)
+                shape.ink_handles = tuple((QPointF(v["x"],v["y"]), v["title"]) for v in handles)
+                if item["design"]["symbol"]=="ink.pointer":
+                    shape.pivot = shape.ink_handles[1][0]
+                    shape.grips = shape.grips[1:]
+                elif handles:
+                    shape.grips = ()
+            return shape
         frame = data.get("canvas_frame")
         if not frame or not data.get("screen"):
             return None
         if kind in ("blur","spotlight"):
             if item.get("space")!="source":
                 return None
-            g = native.geometry(9,w,h,0,0,*mask_args(frame,item))
+            g = native.geometry(9,w,h,0,0,*mask_args(frame,item),-1,*frame[90:94],*frame[112:116])
             if g is None:
                 return None
             corners = tuple(point(g,i)+origin for i in range(0,8,2))
@@ -369,6 +389,8 @@ class CanvasControls:
         if state != self.hovered:
             self.hovered = state
             tip = ""
+            if action.startswith("ink"):
+                tip = s.ink_handles[int(action[3:])][1]
             if action=="rotate":
                 tip = "拖动旋转贴图" if s.kind=="sticker" else "拖动旋转，双击恢复水平"
             if action=="puck":
@@ -385,7 +407,7 @@ class CanvasControls:
             if s is not None:
                 c.unsetCursor()
             return s is not None
-        c.setCursor(Qt.CursorShape.CrossCursor if action.startswith("corner") else
+        c.setCursor(Qt.CursorShape.CrossCursor if action.startswith(("corner","ink")) else
                     Qt.CursorShape.PointingHandCursor if action=="puck" else Qt.CursorShape.OpenHandCursor)
         return True
 
@@ -429,7 +451,9 @@ class CanvasControls:
             values = self.doc.data["style"] | item["style"]
         else:
             values = item.copy()
-        if action=="rotate":
+        if action.startswith("ink"):
+            title = "调整标注"
+        elif action=="rotate":
             title = "旋转贴图" if s.kind=="sticker" else "调整屏幕平面旋转"
         elif action=="puck":
             title = "调整缩放焦点" if s.kind=="zoom" else "调整屏幕 3D 锚点"
@@ -442,6 +466,13 @@ class CanvasControls:
                      "sticker":"调整贴图大小","mask":"调整打码大小",
                      "video":"调整视频大小","motion":"调整动效大小"}[s.kind]
         gesture = Gesture(s,action,QPointF(pos),values,self.canvas.rect_for_frame(),title)
+        if action=="puck":
+            box = gesture.rect
+            clip = clip_at(self.doc.data, self.doc.position) or {}
+            gesture.anchor = native.MotionAnchor(self.doc.data,s.id,self.doc.position,clip,
+                                                  box.width(),box.height(),(s.puck-box.topLeft()).toTuple())
+            if not gesture.anchor.ptr:
+                return False
         if action=="body" and s.kind in ("sticker","video","motion"):
             gesture.alignment = self._alignment(item,gesture.rect)
         self.canvas.drag = ("transform",gesture)
@@ -490,7 +521,7 @@ class CanvasControls:
         s,action,values = drag.shape,drag.action,drag.values
         threshold = (3 if s.kind in ("sticker","video","motion","subtitle") and action=="body" else
                      2 if s.kind=="tilt" and action=="rotate" else
-                     1 if action in ("body","puck") or s.kind in ("mask","video","motion") else 0)
+                     1 if action.startswith("ink") or action in ("body","puck") or s.kind in ("mask","video","motion") else 0)
         if not drag.editing:
             if hypot(dx,dy)<threshold or not (dx or dy):
                 return True
@@ -498,7 +529,7 @@ class CanvasControls:
             self.doc.begin(drag.title)
             if s.kind in ("tilt","zoom"):
                 drag.time = native.interaction_time(self.doc.data,item,self.doc.position)
-            if not action.startswith("corner"):
+            if not action.startswith(("corner","ink")):
                 self.canvas.setCursor(Qt.CursorShape.ClosedHandCursor)
         c = self.canvas
         w,h = drag.rect.width(),drag.rect.height()
@@ -516,17 +547,23 @@ class CanvasControls:
                         subtitle["y"] = 1.-margin
             elif s.kind=="mask":
                 idx = int(action[-1]) if action.startswith("corner") else -1
-                result = calc(10,*mask_args(s.frame,values),idx)
+                result = calc(10,*mask_args(s.frame,values),idx,*s.frame[90:94],*s.frame[112:116],
+                              *(drag.start-root).toTuple())
                 x,y,a,b = result[:4]
                 item.update(x=x+a/2,y=y+b/2,w=a,h=b)
                 guides(result[4:6])
+                drag.projected_guides = tuple(root+point(result,i) for i in range(6,16,2))
             elif action=="puck":
-                if s.kind=="tilt":
-                    result = calc(2,*s.focus,values.get("scale",1))
-                else:
-                    result = calc(3,*s.focus,*s.frame[2:4],*s.frame[22:24])
+                result = drag.anchor.move(dx,dy)
+                if result is None:
+                    return True
+                drag.handle = point(result,4)+root
                 self._focus(item,*result[:2])
                 guides(result[2:4])
+            elif action.startswith("ink"):
+                result = edit_handles(values, (w,h), *s.ink_pose, int(action[3:]), dx, dy)
+                item.update(result["position"], w=result["width"], rotation=result["rotationDegrees"],
+                            design=result["design"])
             elif action=="rotate":
                 key = "roll" if s.kind=="tilt" else "rotation"
                 angle = calc(1,*(s.pivot-root).toTuple(),*(s.handle-root).toTuple(),values.get(key,0))[0]

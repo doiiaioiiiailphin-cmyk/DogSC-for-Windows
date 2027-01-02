@@ -9,6 +9,7 @@ from math import isfinite
 from pathlib import Path
 from time import monotonic
 from typing import Callable
+from uuid import uuid4
 
 from PySide6.QtCore import QFile, QObject, QPoint, QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
@@ -21,7 +22,7 @@ from .paint import Palette
 from .selection import Selector
 from .settings import Settings
 from .shortcuts import HotKeys
-from .state import Jobs, Preferences, clean_title, reserve_folder
+from .state import Jobs, Preferences, clean_title, reserve_folder, review_title
 from .catalog import recording_title
 from .studio import FloatingCamera, InputPreview, SetupCamera, Studio, Teleprompter
 from .welcome import Introduction, Welcome
@@ -77,6 +78,9 @@ class RecorderShell(QObject):
         self.current_folder = None
         self._take_ownership = None
         self._recovery_source = None
+        self._recovery_ownership = None
+        self._recording_id = self._completed_recording = None
+        self._prepared_target = None
         self.recorder = self.result = self.target = None
         self._framed_window = self._checking_window = None
         self.window_application = None
@@ -96,6 +100,7 @@ class RecorderShell(QObject):
         self._started = False
         self._discard = self._restart = False
         self._review_location = None
+        self._review_title = None
         self._retiring = {}
         self._discard_position = 0.
         self._stop_requested = False
@@ -193,7 +198,8 @@ class RecorderShell(QObject):
         for widget in (self.review, self.notice if self.phase == "discard" else None, self.studio, self.bar):
             if widget and widget.isVisible():
                 widget.raise_()
-                widget.activateWindow()
+                if widget.allows_activation():
+                    widget.activateWindow()
                 return
 
     def _hide(self, attr):
@@ -642,8 +648,9 @@ class RecorderShell(QObject):
         if (not self._closed and not self.popup and self.phase == "setup" and
                 self.bar and self.bar.isVisible() and not self.settings_dialog):
             self.restore_memo()
-            self.bar.activateWindow()
-            self.bar.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
+            if self.bar.allows_activation():
+                self.bar.activateWindow()
+                self.bar.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
 
     def _restore_shortcut(self):
         if not self._closed and not self.popup and self.phase == "setup" and self.bar and self.bar.isVisible():
@@ -777,6 +784,8 @@ class RecorderShell(QObject):
         elif action == "marker": self.add_marker()
 
     def _forget_window(self):
+        self._recording_plan = None
+        self._prepared_target = None
         self._framed_window = self._checking_window = None
         self.window_application = None
 
@@ -838,6 +847,9 @@ class RecorderShell(QObject):
             self.open_menu("device", self.bar.ready)
             return
         mode = self.mode
+        if self._prepared_target and mode == self._prepared_target.mode:
+            self.capture_chosen(self._prepared_target)
+            return
         framed = self._framed_window if mode=="window" else None
         self._forget_window()
         self._token += 1
@@ -895,6 +907,8 @@ class RecorderShell(QObject):
             self.selector.dispose()
             self.selector = None
         self.target = target
+        self._recording_id = str(uuid4())
+        self._completed_recording = None
         self._ensure_bar()
         self.bar.shortcut.hide()
         if not self.bar.isVisible():
@@ -913,6 +927,7 @@ class RecorderShell(QObject):
 
     def cancel_countdown(self):
         if self.phase != "countdown": return
+        self._recording_id = None
         if self.studio:
             self.bar.hide()
             self._set_phase("studio")
@@ -1300,13 +1315,18 @@ class RecorderShell(QObject):
             return False
         if not self._check_current_review():
             return False
-        if self.review: self.review.set_playing(False)
+        if self.review:
+            self.review.finish_name()
+            self.review.set_playing(False)
         position = self.review.position if self.review else self._discard_position
         editing = action == "edit" and not self._quitting
         self._handing_off = True
         self._set_phase("handoff")
+        if self.review:
+            self.review.body.setEnabled(False)
         reason = ""
         try:
+            self._commit_review_title()
             accepted = self._completed(self._available_result(), list(self.markers), position, editing)
         except Exception as exc:
             accepted, reason = False, str(exc)
@@ -1315,14 +1335,18 @@ class RecorderShell(QObject):
         if not accepted:
             self._quitting = False
             self._set_phase("review")
+            if self.review and self.review._released:
+                self._release_review()
             if not self.review:
                 self._show_review(position)
             else:
+                self.review.body.setEnabled(True)
                 self.review.trash.setEnabled(self.owns_current_take())
             self.message(self.t("未能保存项目", "Could not save project"), reason or
                          self.t("录制文件已经保留，请重试。", "Your recording is intact. Please try again."))
             return False
         folder = Path(self.result.screen).parent.parent
+        self._completed_recording = (getattr(self, "_recording_id", None), folder, editing)
         poster = (self.review.poster or self.review.canvas.image) if self.review else None
         previous = self._release_review(opening_editor=editing)
         self._forget_take()
@@ -1341,11 +1365,37 @@ class RecorderShell(QObject):
                                    action_text=self.t("打开","Open"),action=lambda:self.open_choice(folder))
         return True
 
+    def _commit_review_title(self):
+        folder = self.current_folder or self._recovery_source
+        if not folder or self._review_title is None:
+            return
+        title = review_title(self._review_title, folder.stem)
+        if title == folder.stem:
+            return
+        if self.review:
+            self.review.release()  # drop open media handles before moving the package
+        owner = self._take_ownership or self._recovery_ownership
+        if not owner:
+            raise FileNotFoundError(folder)
+        moved, self.result = owner.rename_review(self.result, title)
+        if self._take_ownership:
+            self._take_ownership = moved
+            self.current_folder = moved.folder
+        else:
+            self._recovery_ownership = moved
+            self._recovery_source = moved.folder
+        self._review_title = moved.folder.stem
+        self.prefs.finish_pending(folder)
+        self.prefs.track_pending(moved.folder)
+
     def _forget_take(self, *, retry_later=False):
         folder = self.current_folder or self._recovery_source
         if folder:
             self.prefs.finish_pending(folder, retry_later=retry_later)
         self._recovery_source = None
+        self._recovery_ownership = None
+        self._review_title = None
+        self._recording_id = None
         self.target = None
         self._forget_window()
         self.result = self.recorder = None
@@ -1430,7 +1480,7 @@ class RecorderShell(QObject):
         poster = (self.review.poster or self.review.canvas.image) if self.review else None
         previous = self._release_review()
         self._set_phase("discard")
-        self._review_strip(self.t("已移到废纸篓","Moved to Trash"),self.current_folder.stem,
+        self._review_strip(self.t("已移到废纸篓","Moved to Trash"),review_title(self._review_title,self.current_folder.stem),
                            poster,dimmed=True,previous=previous,action_text=self.t("撤销","Undo"),
                            action=lambda:self._show_review(position),
                            timeout=self._recycle_and_continue,seconds=5)
@@ -1514,6 +1564,7 @@ class RecorderShell(QObject):
             # An opened project never acquires the deletion rights of a new
             # recording owned by this session.
             self._recovery_source = path
+            self._recovery_ownership = TakeOwnership.reserve(path).seal_result(result)
             if self._quitting:
                 self._set_phase("idle")
                 QTimer.singleShot(0, self.quit_app)
@@ -1571,6 +1622,7 @@ class RecorderShell(QObject):
         return None
 
     def _failed(self, error, *, setup_recovery=None):
+        self._recording_id = None
         quitting_before_start = self._quitting and self.phase == "starting"
         if self.phase == "starting" and not self._quitting:
             self._keep_window()
@@ -1605,6 +1657,7 @@ class RecorderShell(QObject):
             detail = self.t("没有麦克风权限。","Microphone access is not allowed.")
         elif setup_recovery=="camera":
             detail = self.t("没有%@采集权限。","%@ access is not allowed.").replace("%@",self.t("摄像头","Camera"))
+        self._last_error = detail
         self.message(self.t("操作未完成", "Could Not Complete"), detail, setup_recovery=setup_recovery)
 
     def message(self, title, detail, *, setup_recovery=None):

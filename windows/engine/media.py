@@ -88,6 +88,39 @@ def oriented_image(frame: av.VideoFrame, converter=None, reduction=1) -> QImage:
     return image
 
 
+class _ScrubCache:
+    """Keep exact decoded PTS intervals skipped on the way to a seek.
+
+    One budget for all tracks in the interactive viewer. No RGB conversion
+    until the user actually asks for the frame. Released on pointer-up.
+    """
+    def __init__(self, budget=160 << 20):
+        self.budget = budget
+        self.used = 0
+        self.frames = OrderedDict()
+
+    def add(self, path, current, end):
+        start, frame = current
+        key = (path, start, end)
+        if key in self.frames or end <= start:
+            return
+        size = sum(plane.buffer_size for plane in frame.planes)
+        if size > self.budget:
+            return
+        while self.used + size > self.budget:
+            _, (_, cost) = self.frames.popitem(last=False)
+            self.used -= cost
+        self.frames[key] = (frame, size)
+        self.used += size
+
+    def lookup(self, path, t):
+        for key, (frame, _) in reversed(self.frames.items()):
+            if key[0] == path and key[1] <= t < key[2]:
+                self.frames.move_to_end(key)
+                return frame
+        return None
+
+
 class VideoReader:
     """One independent decoder per open source.
 
@@ -99,6 +132,7 @@ class VideoReader:
     def __init__(self, path: str | Path, *, in_memory=False):
         self.display_transfer = None
         self.path = str(path)
+        self.scrub_cache = None
         self._buffer = Path(path).read_bytes() if in_memory else None
         self.container = self._open()
         self.stream = next((v for v in self.container.streams.video if not int(v.disposition) & 1024), None)
@@ -172,6 +206,10 @@ class VideoReader:
             for (begin, end, edge), image in reversed(self._recent.items()):
                 if edge == limit and begin <= t + eps < end:
                     return image
+            if self.scrub_cache is not None:
+                prior = self.scrub_cache.lookup(self.path, t + eps)
+                if prior is not None:
+                    return self._convert(prior, self._scale(prior, limit))
             self._seek(t)
         elif (self._current is None and t > 0.8) or (
                 self._current is not None and t - self._current[0] > 0.8 and not self._ended):
@@ -189,17 +227,31 @@ class VideoReader:
                 self._ahead = self._read()
             if self._ahead is None or self._ahead[0] > t + eps:
                 break
+            if self.scrub_cache is not None:
+                self.scrub_cache.add(self.path, self._current, self._ahead[0])
             self._current, self._ahead, self._image = self._ahead, None, None
-        frame = self._current[1]
+        return self._present(limit)
+
+    @staticmethod
+    def _scale(frame, limit):
         reduction = 1
         if limit > 0:
             while (max(frame.width, frame.height) >= 2 * reduction * limit
                    and frame.width % (2 * reduction) == frame.height % (2 * reduction) == 0):
                 reduction *= 2
+        return reduction
+
+    def _convert(self, frame, reduction):
+        image = oriented_image(frame, self._converter, reduction)
+        if self.display_transfer and not frame.format.is_rgb:
+            image = self.display_transfer(image, self.stream.codec_context)
+        return image
+
+    def _present(self, limit):
+        frame = self._current[1]
+        reduction = self._scale(frame, limit)
         if self._image is None or self._reduction != reduction:
-            self._image = oriented_image(frame, self._converter, reduction)
-            if self.display_transfer and not frame.format.is_rgb:
-                self._image = self.display_transfer(self._image,self.stream.codec_context)
+            self._image = self._convert(frame, reduction)
             self._reduction = reduction
             # Bound reverse scrubbing memory per source, including 4K streams.
             if self._ahead is not None:
@@ -244,8 +296,17 @@ class MediaPool:
         self.capacity = capacity
         self.display_transfer = None
         self.parallel_camera = False
+        self.scrub_cache = None
         self._camera_decode = self._camera_pool = self._camera_request = None
         self._readers: OrderedDict[tuple, VideoReader | StillReader] = OrderedDict()
+
+    def set_scrubbing(self, active):
+        if active == (self.scrub_cache is not None):
+            return
+        self.scrub_cache = _ScrubCache() if active else None
+        for reader in self._readers.values():
+            if isinstance(reader, VideoReader):
+                reader.scrub_cache = self.scrub_cache
 
     def prepare_camera(self, path, time):
         """Run the camera seek concurrently with the primary seek on cold open and replay.
@@ -288,10 +349,16 @@ class MediaPool:
             if key not in self._readers:
                 if len(self._readers) >= self.capacity:
                     self._readers.popitem(last=False)[1].close()
-                cls = StillReader if Path(path).suffix.lower() in self.STILL else VideoReader
+                suffix = Path(path).suffix.lower()
+                if suffix == ".gif":
+                    from .gif_frames import GifReader
+                    cls = GifReader
+                else:
+                    cls = StillReader if suffix in self.STILL else VideoReader
                 self._readers[key] = cls(path)
                 if cls is VideoReader:
                     self._readers[key].display_transfer = self.display_transfer
+                    self._readers[key].scrub_cache = self.scrub_cache
             reader = self._readers[key]
             self._readers.move_to_end(key)
             if loop and reader.duration > 0:

@@ -99,6 +99,9 @@ def show_export(host, region=None, *, scope=None):
         popup.save()
     dialog = getattr(host, "_export_dialog", None)
     if dialog is None:
+        from .title_scenes import wait_titles
+        if not wait_titles(host):
+            return
         dialog = ExportDialog(host, host.render_doc(), host.settings, region, scope=scope)
         host._export_dialog = dialog
     dialog.continued = False
@@ -801,6 +804,9 @@ class ExportDialog(Sheet):
         if path.exists():
             self._set_notice(tr("文件已存在，请更换名称。"))
             return
+        handoff = None
+        if self.background and not self.selection and not self.audio.isChecked():
+            handoff = self.background.take_open_section()
         commit(self.host, self.project, selected(self.boxes), self.settings)
         if self.background:
             self.background.pause()
@@ -818,6 +824,8 @@ class ExportDialog(Sheet):
         def work(progress, cancel):
             from engine import export_video
             from inspect import signature
+            if handoff:
+                handoff(cancel)
             values = dict(self._active)
             if self.background and self.background.copy_ready(path, self.project, values, progress, cancel):
                 self._copied = True
@@ -896,6 +904,9 @@ class ExportDialog(Sheet):
     def _ready(self, path):
         self._watchdog.stop()
         self.task = None
+        if receipt := getattr(self, "_agent_receipt", None):
+            receipt.deliver(path)
+            self._agent_receipt = None
         if self.background and not self.selection and self._active["codec"] != "aac":
             self.background.check_export()
         self.out = path
@@ -916,6 +927,12 @@ class ExportDialog(Sheet):
     def _failed(self, exc):
         self._watchdog.stop()
         self.task = None
+        if receipt := getattr(self, "_agent_receipt", None):
+            receipt.fail(exc, self._cancelling or type(exc).__name__ == "ExportCancelled")
+            self._agent_receipt = None
+            if self.continued:
+                self._finish()
+                return
         self.fraction = 0.
         if self._cancelling or type(exc).__name__ == "ExportCancelled":
             self._finish()
@@ -925,7 +942,7 @@ class ExportDialog(Sheet):
         # Diagnostic copies contain only enumerated settings, exception type and
         # error numbers. The displayed message can include a sensitive path.
         o = self._active
-        data = (f'DogSC Windows 0.4.4\n{o["codec"]} · {o["quality"]} · {o["width"]}x{o["height"]} · '
+        data = (f'DogSC Windows 0.4.5\n{o["codec"]} · {o["quality"]} · {o["width"]}x{o["height"]} · '
                 f'{o["fps"]:g} fps\n{type(exc).__name__}')
         code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
         if isinstance(code, int):

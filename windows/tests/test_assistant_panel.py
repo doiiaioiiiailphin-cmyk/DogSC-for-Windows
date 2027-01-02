@@ -198,11 +198,16 @@ class AssistantPanelTests(unittest.TestCase):
         times = [.35, 1.5, 3.25]
         tape.begin("canvas.review", {"times":times})
         host = timeline._agent_feedback
-        self.assertEqual(host.frame["phase"], "inspect")
-        self.assertEqual(len(host.frame["rects"]), 3)
-        for pos, frame in zip(times,host.frame["rects"]):
-            self.assertAlmostEqual(frame[0]+timeline.gutter,timeline.x(pos))
+        self.assertFalse(host.frame.get("rects"))
+        for count, stamp in enumerate(times, 1):
+            tape.active.progress(count / len(times))
+            self.assertEqual(len(host.frame["rects"]), 1)
+            self.assertAlmostEqual(host.frame["pointer"][0]+timeline.gutter,timeline.x(stamp))
         clicked=tape.complete(dict(frames=[{"time":x} for x in times]))
+        self.assertEqual(host.frame["phase"], "inspect")
+        # Keep the last sample under the cursor, but remember every point in the overview.
+        self.assertAlmostEqual(host.frame["pointer"][0]+timeline.gutter, timeline.x(times[-1]))
+        self.assertEqual(host.frame["overview"], [[x,x] for x in times])
         self.assertIsNone(clicked.seek)
         self.assertIn("3",clicked.last["history"])
         self.assertEqual(len(host.frame["marks"]),3)
@@ -294,6 +299,8 @@ class AssistantPanelTests(unittest.TestCase):
             self.assertEqual(len(requests),1)
             job = self.w._ai_job
             first = requests[0][1]
+            self.assertEqual(first["thread"], self.chat.thread)
+            self.assertIsInstance(first["thread"], str)
             first["on_step"]("test",dict(title="step",done=False))
             first["on_step"]("test",dict(title="done",done=True))
             self.assertEqual(len(self.chat.steps["steps"]),1)
@@ -566,6 +573,41 @@ class AssistantPanelTests(unittest.TestCase):
         corrupt.write_text('[{"role":"user","text":"fixture","id":"1","steps":true}]',encoding="utf8")
         self.assertEqual(files.load(corrupt.stem),[])
         self.assertTrue(corrupt.is_file())
+
+    def test_export_files_stay_with_connected_turn_thread(self):
+        from studio.agent_export import Receipt
+        self.use()
+        self.w.settings.setValue("ai/mcp", True)
+        self.w.settings.setValue("ai/mcpClients", ["claude"])
+        output = self.base / "one-private-export.mp4"
+        output.write_bytes(b"synthetic")
+        receipt = Receipt(self.chat.thread, "rev", "a", None, output, 1.)
+        receipt.deliver(output)
+        self.w._agent_export = receipt
+        self.addCleanup(delattr, self.w, "_agent_export")
+        calls = []
+        def offline(provider, path, detail, cache, cancel, *, endpoint, **kw):
+            with self.assertRaises(ValueError):
+                _cli_request(endpoint, "recording_status", {})
+            if not calls:
+                self.assertIn(receipt.id, detail)
+                self.assertEqual(_cli_request(endpoint, "video_export_status", {})["path"], str(output))
+            else:
+                self.assertNotIn(receipt.id, detail)
+                with self.assertRaises(ValueError):
+                    _cli_request(endpoint, "video_export_status", {})
+            calls.append(True)
+            return dict(reply="done", edits=[])
+        with patch.object(assistant, "cli_reply", side_effect=offline), \
+             patch.object(assistant, "confirm", return_value=True), \
+             patch.object(clients, "executable", return_value="fixture"):
+            for index in range(2):
+                if index:
+                    self.chat.open()
+                self.chat.submit("fixture")
+                self.assertTrue(until(lambda:not self.chat.running, 30))
+                self.assertEqual(self.chat.messages[-1]["text"], "done")
+        self.assertEqual(len(calls), 2)
 
     def test_connected_turn_claims_shortcut_and_groups_undo(self):
         request = _cli_request

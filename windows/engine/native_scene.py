@@ -21,7 +21,7 @@ from .native_core import library
 
 _DOUBLE=c.c_double
 _ROW=_DOUBLE*8
-_PACKET=112
+_PACKET=116
 _TEXTURE=("none","crt","vhs","fisheye","film","macro","prism")
 
 
@@ -89,7 +89,7 @@ def _scene_effects(project):
             out.append(effect)
         elif effect.get("type")=="video" and effect.get("path") and not effect.get("hidden") and effect.get("enabled",True):
             shot={k:effect[k] for k in ("type","start","duration","in","speed","x","y","w","h","opacity",
-                "layer","shape","video_aspect","mask_radius","radius","focus_x","focus_y","content_scale",
+                "layer","shape","media_rotation","video_aspect","mask_radius","radius","focus_x","focus_y","content_scale",
                 "camera_mode","legacy_minimum_aspect") if k in effect}
             ident=uuid_for(effect.get("id") or f"effect-{len(out)}")
             shot.update(id=ident,path=f"assets/video-{ident}.mp4")
@@ -160,7 +160,7 @@ def _payload(project, *, reuse=False):
             projected["clips"].append(dict(id=f"gap-{i}",path="",duration=gap,start=end,speed=1.,style={}))
             sources.append(None)
         end=start+duration
-        clip={name:original[name] for name in ("speed","in","sync","offsets","crop","source_id","camera_only","capture_fps") if name in original}
+        clip={name:original[name] for name in ("speed","in","sync","offsets","crop","media_rotation","source_id","camera_only","capture_fps") if name in original}
         clip.update(id=original.get("id") or f"segment-{i}",style=_valid_style(original.get("style") or {}),
                     duration=duration,start=start,path=f"media/screen-{key}.mp4" if original.get("path") else "")
         if original.get("camera"):clip["camera"]=f"media/camera-{key}.mp4"
@@ -210,7 +210,7 @@ def snapshot(project,layers=None, *, reuse=False):
 def _key(project):
     # Extract render decisions only. The cache is independent of paths for unrelated
     # media, thumbnails, subtitle strings, editor selections and undo history.
-    items=[{k:e[k] for k in ("id","source_id","style","start","duration","in","speed","crop","sync","offsets",
+    items=[{k:e[k] for k in ("id","source_id","style","start","duration","in","speed","crop","media_rotation","sync","offsets",
             "source_width","source_height","width","height","source_duration","camera_duration","inserted_id",
             "uses_frame_style","path","camera","pointer","camera_only","inserted_image","freeze_baked",
             "native_in","native_rate","overlay_tail","capture_fps") if k in e} for e in project.get("clips",())]

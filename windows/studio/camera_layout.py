@@ -257,8 +257,11 @@ def adjust_sync(doc,mode,amount=0.,*,anchor=None):
             target=item.setdefault("sync",{}).setdefault("camera",{})
             target.update(startOffset=lead,sourceStartTime=source)
             if anchors:
+                if not state["anchors"]:
+                    target["syncAnchorsRelativeToClock"]=True
                 target["syncAnchors"]=deepcopy(anchors)
             else:
                 target.pop("syncAnchors",None)
+                target.pop("syncAnchorsRelativeToClock",None)
             item.setdefault("offsets",{})["camera"]=source-lead
 

@@ -60,7 +60,7 @@ def read_https(url, limit, cancel):
                 except OSError:
                     continue
                 conn.sock = context.wrap_socket(raw, server_hostname=hostname)
-                conn.request("GET", path, headers={"User-Agent": "DogSC/0.4.4", "Connection": "close"})
+                conn.request("GET", path, headers={"User-Agent": "DogSC/0.4.5", "Connection": "close"})
                 with conn.getresponse() as response:
                     if response.status != 200:
                         raise ValueError(f"HTTP {response.status}")

@@ -54,6 +54,13 @@ public func motionGeometry(_ mode:Int32,_ p:UnsafePointer<Double>,_ count:Int,_ 
 
 private struct EditorMediaSession {
     let mediaPlan:ProjectTimelineMediaPlan?
+    var sourceRatios:[UUID:Double] = [:]
+    func trackingReference(for clip: ScreenMotionClip, at time: TimeInterval,
+                           in project: RecorderProject) -> NormalizedPoint? {
+        project.trackingReference(for: clip, at: time, pointer: mediaPlan?.pointer) { id in
+            sourceRatios[id] ?? sourceRatios[RecordingSource.primaryID] ?? 1
+        }
+    }
 }
 
 private struct Preferences {
@@ -165,12 +172,12 @@ private struct NativeShotControls {
     }
 }
 
-func runShotBinding(_ project:RecorderProject,_ media:ProjectTimelineMediaPlan,_ id:UUID,
+func runShotBinding(_ project:RecorderProject,_ media:ProjectTimelineMediaPlan,_ ratios:[UUID:Double],_ id:UUID,
                     _ time:Double,_ duration:Double,_ command:Int32,_ a:Double,_ b:Double)->Data? {
     let pref=Preferences(rememberedZoomCreationScale:1.6,rememberedScreenMotionCreationStyle:nil)
     let insert=Insertion(project,time,duration,pref)
     let buffer=EditBuffer(project,insert.sceneEditingProject,id)
-    let controls=NativeShotControls(editorStore:buffer,mediaSession:EditorMediaSession(mediaPlan:media),
+    let controls=NativeShotControls(editorStore:buffer,mediaSession:EditorMediaSession(mediaPlan:media,sourceRatios:ratios),
                                        playbackController:SampleClock(outputTime:time),timelineDuration:duration)
     let encoder=JSONEncoder()
     if let i=project.zoomAnimations.firstIndex(where:{$0.id==id}) {

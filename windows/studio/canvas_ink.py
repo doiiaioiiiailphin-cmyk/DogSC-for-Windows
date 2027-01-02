@@ -83,7 +83,7 @@ def gap_marks(p, r, values):
         p.strokePath(path,QPen(WHITE,1.5))
 
 
-def snap_guides(p, frame, guides):
+def snap_guides(p, frame, guides, projected=()):
     """The same double dashed stroke is used on every canvas target."""
     x,y = guides
     if x<0 and y<0:
@@ -96,13 +96,15 @@ def snap_guides(p, frame, guides):
         pen.setDashPattern([3/width,3/width])
         p.setPen(pen)
         if x>=0:
-            guide(p,frame,x,True)
+            if projected: p.drawLine(*projected[:2])
+            else: guide(p,frame,x,True)
         if y>=0:
-            guide(p,frame,y,False)
+            if projected: p.drawLine(*projected[2:4])
+            else: guide(p,frame,y,False)
     if x>=0 and y>=0:
         p.setPen(QPen(WHITE,1.25))
         p.setBrush(QColor(ink.page))
-        p.drawEllipse(frame.topLeft()+QPointF(x*frame.width(),y*frame.height()),3.5,3.5)
+        p.drawEllipse(projected[4] if projected else frame.topLeft()+QPointF(x*frame.width(),y*frame.height()),3.5,3.5)
     p.restore()
 
 
@@ -212,6 +214,11 @@ class CanvasInk:
             self.key_outline(p,shape,3 if hover else 2)
         elif kind != "zoom":
             self.outline(p,shape,4 if action else 3 if hover else 2)
+        if shape.ink_pose:
+            from engine.ink import guide as ink_guide
+            doc = self.canvas.doc
+            item = doc.lookup(shape.id)
+            ink_guide(p, item, doc.position, *shape.ink_pose)
         active = action.startswith("corner")
         for i, pos in enumerate(shape.grips):
             name = "corner"+str(i)
@@ -231,6 +238,8 @@ class CanvasInk:
             p.fillPath(continuous(box,2),WHITE if lit else color)
             p.fillPath(continuous(box,2,3),color if lit else WHITE)
             p.restore()
+        if shape.ink_handles:
+            ink_handles(p, shape.ink_handles, item, action, color)
         if shape.handle is not None:
             point = shape.handle
             live = action=="rotate"
@@ -248,6 +257,8 @@ class CanvasInk:
             active = dragging or hover=="puck"
             accent = active or shape.automatic
             if dragging:
+                if self.canvas.drag[1].handle is not None:
+                    point = self.canvas.drag[1].handle
                 pen = QPen(tint(ink.action,.45),.75)
                 pen.setDashPattern([4.,4.])
                 p.setPen(pen)
@@ -261,3 +272,37 @@ class CanvasInk:
             p.setBrush(color if accent else QColor.fromRgbF(.14,.14,.14))
             p.drawEllipse(point,4*k,4*k)
         p.restore()
+
+def ink_handles(p, handles, item, action, color):
+    """InkCanvasHandles: endpoint dots, bend diamond and independent edges."""
+    if item["design"]["symbol"] == "ink.pointer":
+        pen = QPen(color, 1)
+        pen.setDashPattern([4, 4])
+        p.setPen(pen)
+        p.drawLine(handles[0][0], handles[1][0])
+    box = len(handles) == 8
+    for i, (point, _) in enumerate(handles):
+        active = action == f"ink{i}"
+        if box or i == 2:
+            w, h = ((9, 9) if i < 4 else (7, 17) if i < 6 else (17, 7)) if box else (10, 10)
+            p.save()
+            p.translate(point)
+            shadow(p, QPointF(), max(w, h)/2, .18, 1.5, .5)
+            p.rotate(item.get("rotation", 0.) if box else 45)
+            rect = QRectF(-w/2, -h/2, w, h)
+            if box and i >= 4:
+                p.setPen(QPen(WHITE if active else color, 1.5))
+                p.setBrush(color if active else WHITE)
+                p.drawRoundedRect(rect.adjusted(.75,.75,-.75,-.75), 2.75, 2.75)
+            else:
+                p.fillPath(continuous(rect, 2), WHITE if active else color)
+                p.fillPath(continuous(rect, 2, 3), color if active else WHITE)
+            p.restore()
+        else:
+            radius = 7.5 if active else 6.5
+            shadow(p, point, radius, .22, 1.75, .5)
+            disc(p, point, radius, WHITE, color, 1.5)
+            if i == 1 or active:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(color)
+                p.drawEllipse(point, radius-3.5, radius-3.5)

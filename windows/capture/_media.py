@@ -247,6 +247,7 @@ class AudioWriter(_TrackWriter):
         self.count = 0
         self.time_base = Fraction(1, rate)
         self.discontinuities = 0
+        self._wall_offset = None
         self.silence = np.zeros((4096, channels), np.float32)
         try:
             # Delay moov until the first AAC packet has supplied its negative
@@ -282,11 +283,15 @@ class AudioWriter(_TrackWriter):
         last = sample.ticks + round(len(sample.samples) * TICKS / self.rate)
         for a, b, start in clock.slices(sample.ticks, last):
             pos = round(start * self.rate / TICKS)
+            # Every active interval uses one QPC-to-stream offset. A resume
+            # is a hard seam, even when both edges fit in a single packet.
+            seam = self._wall_offset != a - start
+            self._wall_offset = a - start
             i = round((a - sample.ticks) * self.rate / TICKS)
             j = round((b - sample.ticks) * self.rate / TICKS)
             # WASAPI timestamps can jitter by a few samples. Correct gaps and
             # long-term drift without introducing tiny edits in every packet.
-            if abs(pos - self.count) > self.rate // 500 or sample.discontinuity:
+            if seam or abs(pos - self.count) > self.rate // 500 or sample.discontinuity:
                 self.pad(pos)
                 i += max(0, self.count - pos)
             if j > i:

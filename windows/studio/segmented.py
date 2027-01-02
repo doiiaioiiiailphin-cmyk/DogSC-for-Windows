@@ -1,12 +1,13 @@
 """EditorSegmentedControl using measured SwiftUI surfaces and matched geometry."""
 from __future__ import annotations
 
-from time import monotonic
+from weakref import ref
 from PySide6.QtCore import Qt, QRectF, QAbstractAnimation, QEvent
 from PySide6.QtGui import QColor, QPainter, QFont, QFontMetrics
 from PySide6.QtWidgets import QWidget, QPushButton, QButtonGroup, QSizePolicy
+from shiboken6 import isValid
 
-from ui_motion import Motion, duration, plate
+from ui_motion import Motion, plate, reduced
 from ui_segment import thumb, track
 from engine.drawing import shaped
 from .theme import ink, row, tr, glyph
@@ -161,6 +162,18 @@ class Segments(QWidget):
         self.identity=tuple((key,b.toolTip()) for key,b in self.buttons.items())
         self.group.buttonToggled.connect(self._toggled)
 
+    def _control_key(self):
+        # Several rows can offer the same options. Match their binding (or
+        # stable group index), inspector page and current document selection.
+        doc=getattr(self.owner,"doc",None)
+        binding=next((key for key,control in getattr(self.owner,"inputs",{}).items()
+                      if control is self),None)
+        groups=getattr(self.owner,"group_buttons",())
+        if binding is None and self.group in groups:
+            binding=groups.index(self.group)
+        return (id(doc),getattr(self.owner,"page",None),tuple(getattr(doc,"selection",())),
+                binding,self.identity)
+
     def _toggled(self,item,selected):
         if not selected:return
         # QPushButton can synchronously repaint between toggled and clicked.
@@ -168,10 +181,10 @@ class Segments(QWidget):
         key=next(k for k,b in self.buttons.items() if b is item)
         before=self.selected
         if key!=before and before in self.buttons and self.isVisible():
-            if self.owner is not None:
-                self.owner._last_segment=(self.identity,before,key,monotonic())
             self.origin=self.presented(before)
             self.slide.play(1.,start=0.)
+            if self.owner is not None:
+                self.owner._last_segment=(self._control_key(),ref(self))
         self.selected=key
         self.update()
 
@@ -180,14 +193,17 @@ class Segments(QWidget):
         if not self.first_show:return
         self.first_show=False
         candidate=getattr(self.owner,"_last_segment",None)
-        if candidate:
-            identity,before,after,t0=candidate
-            elapsed=monotonic()-t0
-            if (self.identity==identity and after==self.selected and before in self.buttons
-                    and elapsed<duration("snappy")):
-                self.origin=QRectF(self.buttons[before].geometry())
-                self.slide.play(1.,start=0.)
-                self.slide.setCurrentTime(round(elapsed*1000))
+        if not candidate or reduced() or candidate[0]!=self._control_key():return
+        prior=candidate[1]()
+        if (prior is None or not isValid(prior) or prior is self or prior.isVisible()
+                or prior.selected!=self.selected or prior.slide.state()==QAbstractAnimation.State.Stopped):
+            return
+        # The GUI thread cannot paint while the form is being rebuilt. Carry
+        # over the actual clock and the fractional origin of a reversed slide.
+        self.origin=QRectF(prior.origin)
+        self.slide.play(1.,start=0.)
+        self.slide.setCurrentTime(prior.slide.currentTime())
+        self.owner._last_segment=(candidate[0],ref(self))
 
     def presented(self,key):
         b=self.buttons.get(key)

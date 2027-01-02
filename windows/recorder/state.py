@@ -186,6 +186,16 @@ def clean_title(title):
     return name[:90].rstrip(" .")
 
 
+def review_title(draft, original):
+    """RecordingProjectNaming.reviewTitle, with Windows filename rules."""
+    if draft is None or draft.strip() == original:
+        return original
+    value = re.sub(r"(?i)\.dogscproject$", "", draft.strip())
+    value = re.sub(r"[\x00\t\n\r\v\f\x85\u2028\u2029]", " ", value)
+    value = re.sub(r'^[\s.]+', '', value)
+    return clean_title(re.sub(r'[\\/:?%*|"<>]', "-", value)) or original
+
+
 def reserve_folder(parent, title=""):
     """Reserve instead of check-then-create. No take can overwrite a previous one."""
     name = clean_title(title) or datetime.now().strftime("DogSC %Y-%m-%d %H-%M-%S")

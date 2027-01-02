@@ -1611,6 +1611,145 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(markers, [.7])
         self.assertAlmostEqual(pos, 1., delta=.10)
 
+    def test_review_inline_title_cancel_conflict_and_handoff(self):
+        self._start_display()
+        s = self.shell
+        s.stop()
+        self.phase("review")
+        panel, old = s.review, s.current_folder
+        self.wait(lambda: panel.canvas.image is not None)
+        self.assertEqual(panel.name.accessibleIdentifier(), "recording.completion.name")
+        self.assertEqual(panel.name.toolTip(), "点击重命名项目\n" + old.stem)
+        self.assertEqual(panel.appearance.x() - panel.name.x() - panel.name.width(), 6)
+        panel.name.click()
+        self.assertEqual(panel.name_field.accessibleIdentifier(), "recording.completion.name.field")
+        self.assertEqual(panel.name_field.selectedText(), old.stem)
+        QTest.keyClicks(panel.name_field, "discarded")
+        QTest.keyClick(panel.name_field, Qt.Key.Key_Escape)
+        self.assertEqual(panel.name.text(), old.stem)
+        self.assertEqual(s._review_title, old.stem)
+        panel.name.click()
+        panel.name_field.setText(" ../Cut:01.dogscproject ")
+        QTest.keyClick(panel.name_field, Qt.Key.Key_Return)
+        self.assertEqual(panel.name.text(), "-Cut-01")
+        self.assertTrue(old.is_dir())
+        taken = old.with_name("-Cut-01.dogscproject")
+        taken.mkdir()
+        panel.edit.click()
+        self.phase("idle")
+        result = self.records[-1][0]
+        self.assertTrue(result.screen.is_file())
+        self.assertEqual(result.screen.parent.parent.name, "-Cut-01-2.dogscproject")
+        self.assertTrue(taken.is_dir())
+        self.assertFalse(old.exists())
+
+    def test_fullscreen_setup_review_and_wheel_preserve_foreground(self):
+        from PySide6.QtGui import QWheelEvent
+        s = self.shell
+        s.show_bar()
+        with patch("recorder.widgets._over_fullscreen", return_value=True), patch.object(
+                s.bar, "activateWindow") as focus:
+            s.bar.present(True)
+            self.assertTrue(s.bar.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating))
+            self.assertTrue(s.bar.isVisible())
+            event = QWheelEvent(QPointF(12, 16), QPointF(12, 16), QPoint(0, -26), QPoint(),
+                                Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                                Qt.ScrollPhase.ScrollUpdate, False)
+            QApplication.sendEvent(s.bar.wheel, event)
+            self.assertEqual(s.mode, "window")
+            s._restore_device_setup()
+            s._bring_active()
+            focus.assert_not_called()
+            s.set_mode("display")
+        self._start_display()
+        with patch("recorder.widgets._over_fullscreen", return_value=True):
+            s.stop()
+            self.phase("review")
+            self.assertTrue(s.review.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating))
+            self.assertTrue(s.review.isVisible())
+        s.review.present(True)
+        self.assertFalse(s.review.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating))
+
+    def test_agent_area_picker_returns_to_setup_and_rechecks_window_identity(self):
+        from recorder.agent_recording import perform
+        s = self.shell
+        host = SimpleNamespace(shell=s, busy=False, quitting=False, switching=False, editor=None, bridge=None)
+        device = Device("7", "Synthetic", (90, 90, 360, 270), pid=44)
+        self.backend.list_windows = lambda: [device]
+        self.backend.confirmed_window = lambda hwnd, pid: (device, "Sample App")
+        s.show_bar()
+        selecting = perform(host, "recording_prepare", dict(source="area"))
+        self.assertEqual(selecting["state"], "selecting")
+        self.assertTrue(s.selector.frame_only)
+        s.selector.box = Box(50, 60, 360, 240)
+        s.selector.confirm()
+        self.phase("setup")
+        area = perform(host, "recording_status", {})
+        self.assertEqual(area["area"], dict(x=50, y=60, width=360, height=240))
+        self.assertTrue(area["canStart"])
+        self.assertIsNone(s.recorder)
+        window = perform(host, "recording_prepare", dict(source="window", targetId=7))
+        self.assertEqual(window["application"], "Sample App")
+        self.assertNotEqual(window["planId"], area["planId"])
+        self.backend.confirmed_window = lambda hwnd, pid: (Device("7", "Other", device.rect, pid=45), "Other")
+        with self.assertRaisesRegex(ValueError, "expired"):
+            perform(host, "recording_start", dict(planId=window["planId"]))
+        self.assertIsNone(s.recorder)
+
+    def test_control_visible_bar_fresh_plan_and_owned_take(self):
+        from recorder.agent_recording import perform
+        s = self.shell
+        host = SimpleNamespace(shell=s, busy=False, quitting=False, switching=False, editor=None, bridge=None)
+        self.backend.list_displays = lambda: [Device("23", "Display", (0, 0, 640, 480))]
+        with self.assertRaises(ValueError):
+            perform(host, "recording_prepare", dict(source="display", targetId=23))
+        s.show_bar()
+        plan = perform(host, "recording_prepare", dict(source="display", targetId=23))
+        self.assertEqual(plan["state"], "ready")
+        self.assertEqual(plan["displayId"], 23)
+        s.prefs.title = "Revised"
+        with self.assertRaises(ValueError):
+            perform(host, "recording_start", dict(planId=plan["planId"]))
+        plan = perform(host, "recording_status", {})
+        args = dict(planId=plan["planId"])
+        take = perform(host, "recording_start", args)["recordingId"]
+        self.phase("recording")
+        self.assertEqual(perform(host, "recording_start", args)["recordingId"], take)
+        with self.assertRaises(ValueError):
+            perform(host, "recording_control", dict(recordingId=plan["planId"], action="stop"))
+        from studio.project_commands import perform as application
+        for action, phase in (("pause", "paused"), ("resume", "recording"), ("stop", "review")):
+            host.switching = action == "stop"
+            application(host, "recording_control", dict(recordingId=take, action=action))
+            self.phase(phase)
+        self.assertFalse(application(host, "recording_status", dict(recordingId=take))["canEdit"])
+        host.switching = False
+        state = application(host, "recording_status", dict(recordingId=take))
+        self.assertTrue(state["canEdit"])
+        self.assertEqual(state["state"], "completed")
+        perform(host, "recording_control", dict(recordingId=take, action="edit"))
+        self.assertTrue(self.records[-1][-1])
+
+    def test_manual_recording_and_window_only_audio_are_never_broadened(self):
+        from recorder.agent_recording import perform
+        from uuid import uuid4
+        s = self.shell
+        host = SimpleNamespace(shell=s, busy=False, quitting=False, switching=False, editor=None, bridge=None)
+        s.show_bar()
+        s.prefs.set("system_audio", True)
+        s.prefs.set("audio_scope", "window")
+        with self.assertRaisesRegex(ValueError, "audio scope"):
+            perform(host, "recording_prepare", dict(source="display"))
+        self.assertEqual(s.prefs.get("audio_scope"), "window")
+        s.prefs.set("audio_scope", "all")
+        self._start_display()
+        self.assertFalse(perform(host, "recording_status", {})["controlled"])
+        with self.assertRaises(ValueError):
+            perform(host, "recording_control", dict(recordingId=str(uuid4()), action="stop"))
+        self.assertEqual(s.phase, "recording")
+        s.stop()
+        self.phase("review")
+
     def _start_display(self):
         self.shell.show_bar()
         QTest.keyClick(self.shell.bar, Qt.Key.Key_Return)

@@ -338,6 +338,9 @@ class Inspector(QWidget):
             QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {{height:0px;}}
             QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {{background:transparent;}}""")
         layout.addWidget(self.viewport)
+        from .inspector_navigation import Navigation
+        self.navigation = Navigation(self)
+        self._form_revision = 0
         self.refresh()
 
     def home(self):
@@ -347,7 +350,7 @@ class Inspector(QWidget):
         self.refresh()
         self.action.emit("selection_only")
 
-    def show_page(self, k):
+    def show_page(self, k, *, source_row=None):
         if k=="canvas" and self.page!="canvas":
             self.background_tab=None
             self.full_wallpapers=True
@@ -355,7 +358,7 @@ class Inspector(QWidget):
             self.expanded_sections.add("layout")
             self.page="home"
         else:self.page = k
-        self.refresh()
+        self.refresh(source_row=source_row)
 
     def selection(self):
         selected = self.doc.selected()
@@ -393,9 +396,39 @@ class Inspector(QWidget):
             picker.dispose()
         self.sound_pickers=[]
 
-    def refresh(self, keep_scroll=False):
+    def refresh(self, keep_scroll=False, *, source_row=None):
         if keep_scroll and defer_refresh(self):
             return
+        old = self.navigation.scroll_position(self.page, keep_scroll)
+        pending = self.navigation.begin(self.page, source_row)
+        self._form_revision += 1
+        revision = self._form_revision
+        # QLayout queues child.show() for a visible parent. Build while hidden
+        # so one show publishes every row, including the running switch film.
+        self.content.hide()
+        try:
+            self._build_form()
+        finally:
+            self.content.show()
+        if pending:
+            self.layout().activate()
+            self.navigation.settle_layout()
+        self.form.activate()
+        bar = self.viewport.verticalScrollBar()
+        bar.setValue(old)
+        self.navigation.end(pending)
+
+        def relayout():
+            if revision != self._form_revision:
+                return
+            self.content.setMinimumHeight(self.form.sizeHint().height())
+            bar.setValue(old)
+            if self.stage:
+                self.stage.update()
+
+        QTimer.singleShot(0, self, relayout)
+
+    def _build_form(self):
         camera_page = self.page=="camera"
         if camera_page!=getattr(self,"_had_camera_page",False):
             self._had_camera_page = camera_page
@@ -438,7 +471,6 @@ class Inspector(QWidget):
         self.switch_clip_pane=None
         self.badge.hide()
         self.header_layout.setContentsMargins(16 if self.page=="home" else 10,1,11,0)
-        old = self.viewport.verticalScrollBar().value() if keep_scroll else 0
         self.end_section()
         self.form.setContentsMargins(16,6,16,18)
         self.home_rows.clear()
@@ -487,9 +519,10 @@ class Inspector(QWidget):
                 if not self.global_style and self.item:
                     effective.update(self.item["style"])
                 self.values = effective
-                if self.page in ("canvas","mockup","cursor","camera"):
+                if self.page in ("canvas","mockup","cursor","camera","motion"):
                     if self.item and self.item["id"] in self.doc.selection:
                         self.back_target=lambda:self.show_page("clip")
+                if self.page in ("canvas","mockup","cursor","camera"):
                     self._detail_header()
                 getattr(self, "_" + self.page)()
         # EditorInspectorView.inspectorBack distinguishes a nested clip page.
@@ -505,13 +538,6 @@ class Inspector(QWidget):
         self.content.updateGeometry()
         if self.item and self.doc.locked(self.item) and self.page not in ("home",) and not self.is_style:
             self.content.setEnabled(False)
-
-        def relayout():
-            self.content.setMinimumHeight(self.form.sizeHint().height())
-            self.viewport.verticalScrollBar().setValue(old)
-            if self.stage:self.stage.update()
-
-        QTimer.singleShot(0, self, relayout)
 
     def _scope(self, v):
         self.global_style = v
@@ -542,30 +568,51 @@ class Inspector(QWidget):
         if refresh:
             QTimer.singleShot(0, self, lambda: self.refresh(True))
 
-    def section(self,text,glyph="",detail=None,*,outset=0):
-        self.end_section()
-        root=self.page_form
-        group=QWidget(root.parentWidget())
+    def prepare_title_sections(self):
+        # Only prepare empty chrome. Bind the disclosure, text, sound and
+        # property controls to the real selection when the user inserts a title.
+        if getattr(self, "_preparing_sections", False):
+            return
+        self._preparing_sections = True
+        self._title_sections = getattr(self, "_title_sections", {})
+        todo = iter((("标题文字","text",""), ("音效","speaker",""),
+                     ("布局","layout",None), ("外观","halfCircle",None)))
+
+        def prepare_one():
+            for text, glyph, detail in todo:
+                key = text, glyph, detail is not None
+                if key not in self._title_sections:
+                    parts = self._section_parts(text, glyph, detail, 0)
+                    parts[0].sizeHint()
+                    self._title_sections[key] = parts
+                    QTimer.singleShot(16, self, prepare_one)
+                    return
+            self._preparing_sections = False
+
+        QTimer.singleShot(0, self, prepare_one)
+
+    def _section_parts(self, text, glyph, detail, outset):
+        group=QWidget(self.page_form.parentWidget())
+        group.hide()
         pad=measurements.data()["gaps"]["disclosure"] if glyph else 0
         stack=col(group,(0,10,0,0),8)
         width_pad=max(pad,outset)
-        root.addItem(_SectionItem(group,width_pad))
-        group.show()
         slot=QWidget(group)
         slot.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Preferred)
-        key=(self.page,self.item.get("type") if self.item else None,text)
+        head=arrow=caption=None
         if glyph:
             head=button("")
             head.setFixedHeight(26)
             head.setAccessibleName(tr(text))
-            head.setProperty("accessibilityIdentifier","inspector.section."+text)
             h=row(head,margin=(pad,0,pad,0),gap=7)
             mark=QLabel()
             mark.setPixmap(icon(glyph,16,ink.title).pixmap(16,16))
             h.addWidget(mark)
             title=LineLabel(text,13,600,ink.title)
             h.addWidget(title,1)
-            if detail is not None:h.addWidget(LineLabel(str(detail),11,500,ink.secondary))
+            if detail is not None:
+                caption=LineLabel(str(detail),11,500,ink.secondary)
+                h.addWidget(caption)
             arrow=QLabel()
             h.addWidget(arrow)
             for child in head.findChildren(QLabel):
@@ -587,10 +634,32 @@ class Inspector(QWidget):
             if child is slot:body_row=inset
             inset.addWidget(child)
             stack.addLayout(inset)
+        return group,width_pad,slot,head,arrow,caption,body_row
+
+    def section(self,text,glyph="",detail=None,*,outset=0):
+        self.end_section()
+        key=(self.page,self.item.get("type") if self.item else None,text)
+        parts=None
+        if not outset and self.item and self.item.get("title_scene_id"):
+            parts=getattr(self,"_title_sections",{}).pop((text,glyph,detail is not None),None)
+        if parts is None:
+            parts=Inspector._section_parts(self,text,glyph,detail,outset)
+        group,width_pad,slot,head,arrow,caption,body_row=parts
+        # addItem(_SectionItem) skips Qt's addWidget reparenting. A prepared
+        # title section belongs to the clip tab, which can be hidden or
+        # destroyed independently of the inspector's outer content widget.
+        parent = self.page_form.parentWidget()
+        if group.parentWidget() is not parent:
+            group.setParent(parent)
+        if caption is not None:
+            caption.setText(tr(str(detail)))
+        self.page_form.addItem(_SectionItem(group,width_pad))
+        group.show()
         self.form=col(slot,(outset,0,outset,2),8)
         self.form.setAlignment(Qt.AlignmentFlag.AlignTop)
         if glyph:
             from .section_disclosure import SectionDisclosure
+            head.setProperty("accessibilityIdentifier","inspector.section."+text)
             head.disclosure=SectionDisclosure(self,key,head,arrow,slot,body_row)
 
     def adjust_form(self):
@@ -659,7 +728,8 @@ class Inspector(QWidget):
         lab.setStyleSheet("font-size:13px;")
         r.addWidget(lab,1)
         switch = Switch(bool(self.values.get(key, default)) if value is None else bool(value),
-                        getattr(self,"switch_plays",None),(getattr(self,"page",None),key))
+                        getattr(self,"switch_plays",None),(getattr(self,"page",None),key,
+                        tuple(getattr(getattr(self,"doc",None),"selection",()))))
         switch.setAccessibleName(tr(text))
         lab.setBuddy(switch)
         switch.toggled.connect(fn or (lambda state: self._write(key, state, refresh)))
@@ -920,10 +990,11 @@ class Inspector(QWidget):
                 QTimer.singleShot(0,self,lambda:self.reveal_group(key))
         else:
             self.global_style = key in ("audio","keyboard","opening") or len(self.doc.data["clips"])<=1
-            self.show_page(key)
+            self.show_page(key, source_row=self.home_rows.get(key))
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
+        if hasattr(self,'navigation'):self.navigation.clear()
         key=getattr(self,"reveal_target",None)
         if key and key in self.expanded_sections and event.size()!=event.oldSize():
             # AppKeyboardFocusScrollRequest watches viewport size. Manual
@@ -968,6 +1039,8 @@ class Inspector(QWidget):
         self.slider("水平","x",0,100,suffix="%",mult=100)
         self.slider("垂直","y",0,100,suffix="%",mult=100)
         self.slider("素材缩放","scale",.25,4,suffix="×",decimals=2)
+        from .media_rotation import controls
+        controls(self, self.item)
         if not getattr(self,"layout_framed",True):return
         self.form.addWidget(line())
         parent=self.form
@@ -1170,18 +1243,26 @@ class Inspector(QWidget):
         self.refresh(True)
 
     def _canvas(self):
+        from .inspector_tabs import change, replace_body
         keys=list(PATTERNS)
         if self.background_tab is None:
             self.background_tab=("dynamic" if self.values["pattern"] in keys[5:] else "pattern") if self.values["background"]=="pattern" else "wallpaper"
         def switch(name):
             if self.background_tab==name:return
-            self.background_tab=name
-            self.refresh()
+            order=list(self.tabs.buttons)
+            shift=12 if order.index(name)>order.index(self.background_tab) else -12
+            with change(self,self.tabs,below=True,shift=shift):
+                self.background_tab=name
+                replace_body(self,keep,inputs,lambda:self._canvas_source(keys))
         self.tabs=segments([("wallpaper","壁纸","photo"),("pattern","网格","grid"),
                              ("dynamic","动效","waveform.path.ecg.rectangle"),("custom","自定","photo.badge.plus")],
                            self.background_tab,switch,self)
         self.form.addWidget(self.tabs)
         self.form.addSpacing(8)
+        keep,inputs=self.form.count(),self.inputs.copy()
+        self._canvas_source(keys)
+
+    def _canvas_source(self,keys):
         if self.background_tab in ("pattern","dynamic"):
             def choose(i):
                 self._set_scene(dict(background="pattern",pattern=keys[i]),"选择纹理网格" if i<5 else "选择动态背景")
